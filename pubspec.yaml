@@ -1,7 +1,3 @@
-dependencies:
-  # ... ваши текущие пакеты ...
-  dio: ^5.4.3+1        # Для надежного скачивания с прогрессом
-  path_provider: ^2.1.3 # (Убедитесь, что он есть, для сохранения файла)
 name: hunt_together
 description: Collective hunting coordination
 publish_to: 'none'
@@ -44,3 +40,7 @@ flutter:
     - assets/images/
     - assets/icons/
     - assets/sounds/
+dependencies:
+  # ... ваши текущие пакеты ...
+  dio: ^5.4.3+1        # Для надежного скачивания с прогрессом
+  path_provider: ^2.1.3 # (Убедитесь, что он есть, для сохранения файла)
