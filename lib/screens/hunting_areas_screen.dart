@@ -28,7 +28,7 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
     setState(() => _isLoading = true);
     try {
       final response = await _dio.get(
-        'https://your-github-username.github.io/GeoHunt/hunting-areas/index.json',
+        'https://officier1973-hub.github.io/GeoHunt/hunting-areas/index.json',
       );
       setState(() {
         _regions = List<Map<String, dynamic>>.from(response.data);
@@ -64,7 +64,7 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
       final savePath = '$path/$fileName';
 
       await _dio.download(
-        'https://your-github-username.github.io/GeoHunt/hunting-areas/$fileName',
+        'https://officier1973-hub.github.io/GeoHunt/hunting-areas/$fileName',
         savePath,
         onReceiveProgress: (received, total) {
           if (total != -1) {
