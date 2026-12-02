@@ -10,6 +10,7 @@ import '../track_recorder.dart';
 import 'home_screen.dart';
 import 'onboarding_screen.dart';
 import 'privacy_policy_screen.dart';
+import 'hunting_areas_screen.dart'; // <-- ДОБАВЛЕНО
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -158,7 +159,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
           'Пакет: ru.geohunt.app\n\n'
           'Источники карт:\n'
           '• Улицы и подписи: OpenFreeMap (© OpenStreetMap contributors)\n'
-          '• Спутниковые снимки: Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics',
+          '• Спутниковые снимки: Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics\n\n'
+          'Данные о границах охотугодий предоставлены на основе открытых геопорталов Россельхознадзора и носят справочный характер.',
           style: TextStyle(fontSize: 13.5, height: 1.4),
         ),
         actions: [
@@ -412,6 +414,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                     ],
                   ),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.map_outlined, color: Colors.green),
+                  title: const Text('Границы охотугодий (офлайн)'),
+                  subtitle: const Text('Загрузка карт регионов для контроля пересечения'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (context) => const HuntingAreasScreen()),
+                    );
+                  },
                 ),
               ],
             ),
