@@ -2,8 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 class GeoUtils {
-  /// Проверка, находится ли точка (lat, lon) внутри полигона.
-  /// Использует алгоритм Ray-casting.
+  /// Проверка, находится ли точка (lat, lon) внутри полигона (алгоритм Ray-casting).
   static bool isPointInPolygon(double lat, double lon, List<List<List<double>>> polygon) {
     bool isInside = false;
     for (var ring in polygon) {
@@ -35,7 +34,6 @@ class GeoUtils {
   }
 
   /// Парсинг локального GeoJSON файла и извлечение всех полигонов.
-  /// Возвращает список полигонов: List< List< List<double> > > (MultiPolygon structure)
   static Future<List<List<List<double>>>> parseHuntingGrounds(File file) async {
     try {
       final content = await file.readAsString();
@@ -58,7 +56,7 @@ class GeoUtils {
       }
       return allPolygons;
     } catch (e) {
-      print('Ошибка парсинга GeoJSON: $e');
+      print('Ошибка парсинга GeoJSON охотугодий: $e');
       return [];
     }
   }
