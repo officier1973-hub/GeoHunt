@@ -13,12 +13,12 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:geolocator/geolocator.dart' as geo;
 import 'package:maplibre_gl/maplibre_gl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import 'package:shared_preferences/shared_preferences.dart'; // <-- ДОБАВЛЕНО
+import 'package:shared_preferences/shared_preferences.dart';
 import '../app_session.dart';
 import '../app_settings.dart';
 import '../track_exporter.dart';
 import '../track_recorder.dart';
-import '../utils/geo_utils.dart'; // <-- ДОБАВЛЕНО
+import '../utils/geo_utils.dart';
 import 'home_screen.dart';
 import 'settings_screen.dart';
 import 'tracks_history_screen.dart';
@@ -93,10 +93,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   static const double _labelsMinZoom = 12;
 
   final AudioPlayer _audioPlayer = AudioPlayer();
-  final AudioPlayer _borderAlertPlayer = AudioPlayer(); // <-- ДОБАВЛЕНО
+  final AudioPlayer _borderAlertPlayer = AudioPlayer();
 
-  // Переменные для охотугодий
-  List<List<List<double>>> _huntingPolygons = [];
+  // ИСПРАВЛЕНО: Тип теперь точно соответствует списку полигонов из GeoUtils
+  List<List<List<List<double>>>> _huntingPolygons = [];
   bool _isInsideHuntingGround = false;
   bool _huntingLayerVisible = true;
 
@@ -370,7 +370,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     _audioPlayer.dispose();
     _sirenPlayer.stop();
     _sirenPlayer.dispose();
-    _borderAlertPlayer.dispose(); // <-- ДОБАВЛЕНО
+    _borderAlertPlayer.dispose();
 
     super.dispose();
   }
@@ -490,8 +490,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       try { await ctrl.removeLayer('roads_layer'); } catch (_) {}
       try { await ctrl.removeLayer('roads_casing_layer'); } catch (_) {}
       try { await ctrl.removeLayer('labels_layer'); } catch (_) {}
-      try { await ctrl.removeLayer('hunting_grounds_fill'); } catch (_) {} // <-- ДОБАВЛЕНО
-      try { await ctrl.removeSource('hunting_grounds_source'); } catch (_) {} // <-- ДОБАВЛЕНО
+      try { await ctrl.removeLayer('hunting_grounds_fill'); } catch (_) {}
+      try { await ctrl.removeSource('hunting_grounds_source'); } catch (_) {}
 
       if (_currentStyleIndex > 0) {
         await ctrl.addSource('satellite_source', RasterSourceProperties(tiles: [_satelliteTileUrl], tileSize: 256, minzoom: 0, maxzoom: 17, attribution: 'Tiles &copy; Esri &mdash; Source: Esri, Maxar, Earthstar Geographics'));
@@ -512,7 +512,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       await _updateEventsLayer();
       await _syncMyLocationLayers(updateRings: true, updateTrack: true);
       
-      // Перерисовываем слой охотугодий после смены стиля
       if (_huntingPolygons.isNotEmpty && _huntingLayerVisible) {
         await _drawHuntingLayer();
       }
@@ -521,10 +520,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     }
   }
 
-  // <-- ДОБАВЛЕНО: Загрузка и отрисовка охотугодий
   Future<void> _loadAndDrawHuntingGrounds() async {
     final prefs = await SharedPreferences.getInstance();
-    final List<String> regionIds = ['76_yar', '50_mo']; // IDs из index.json
+    final List<String> regionIds = ['76_yar', '50_mo']; 
     
     for (final id in regionIds) {
       final path = prefs.getString('hunting_area_path_$id');
@@ -547,7 +545,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     if (ctrl == null || _huntingPolygons.isEmpty) return;
 
     try {
-      // Формируем FeatureCollection из всех загруженных полигонов
       final features = _huntingPolygons.map((polygon) {
         return {
           'type': 'Feature',
@@ -582,28 +579,26 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     }
   }
 
-  // <-- ДОБАВЛЕНО: Проверка пересечения границы
   void _checkHuntingGroundBorder(double lat, double lon) {
     if (_huntingPolygons.isEmpty) return;
 
     bool currentlyInside = false;
     for (var polygon in _huntingPolygons) {
+      // ИСПРАВЛЕНО: теперь типы совпадают идеально
       if (GeoUtils.isPointInPolygon(lat, lon, polygon)) {
         currentlyInside = true;
         break;
       }
     }
 
-    // Триггер только при переходе извне внутрь
     if (!_isInsideHuntingGround && currentlyInside) {
       _isInsideHuntingGround = true;
       _triggerBorderAlert();
     } else if (_isInsideHuntingGround && !currentlyInside) {
-      _isInsideHuntingGround = false; // Вышли из зоны, сбрасываем флаг
+      _isInsideHuntingGround = false;
     }
   }
 
-  // <-- ДОБАВЛЕНО: Триггер тревоги
   void _triggerBorderAlert() {
     if (!mounted) return;
     
@@ -615,7 +610,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       ),
     );
 
-    // Проигрываем звук сирены один раз (не в цикле, как SOS)
     _borderAlertPlayer.play(AssetSource('sounds/sos_siren.mp3'));
     Future.delayed(const Duration(seconds: 3), () {
       _borderAlertPlayer.stop();
@@ -1073,7 +1067,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       _locating = false;
     });
 
-    // <-- ДОБАВЛЕНО: Проверка пересечения границы охотугодья при каждом обновлении позиции
     _checkHuntingGroundBorder(pos.latitude, pos.longitude);
 
     await _syncMyLocationLayers(updateRings: AppSettings.showDistanceRings, updateTrack: trackUpdated);
@@ -1147,8 +1140,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     }
 
     await _updateStyleLayers();
-    
-    // <-- ДОБАВЛЕНО: Загрузка охотугодий после инициализации карты
     await _loadAndDrawHuntingGrounds();
   }
 
