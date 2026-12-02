@@ -2,16 +2,15 @@ import 'dart:convert';
 import 'dart:io';
 
 class GeoUtils {
-  /// Проверка, находится ли точка (lat, lon) внутри полигона (алгоритм Ray-casting).
+  /// Проверка, находится ли точка (lat, lon) внутри полигона.
+  /// polygon: список колец (rings), где каждое кольцо - это список точек [lon, lat].
   static bool isPointInPolygon(double lat, double lon, List<List<List<double>>> polygon) {
-    bool isInside = false;
     for (var ring in polygon) {
       if (_isPointInRing(lat, lon, ring)) {
-        isInside = true;
-        break;
+        return true;
       }
     }
-    return isInside;
+    return false;
   }
 
   static bool _isPointInRing(double lat, double lon, List<List<double>> ring) {
@@ -19,7 +18,7 @@ class GeoUtils {
     bool oddNodes = false;
 
     for (i = 0; i < ring.length; i++) {
-      double latI = ring[i][0];
+      double latI = ring[i][0]; // В GeoJSON порядок: [longitude, latitude]
       double lonI = ring[i][1];
       double latJ = ring[j][0];
       double lonJ = ring[j][1];
@@ -33,12 +32,13 @@ class GeoUtils {
     return oddNodes;
   }
 
-  /// Парсинг локального GeoJSON файла и извлечение всех полигонов.
-  static Future<List<List<List<double>>>> parseHuntingGrounds(File file) async {
+  /// Парсинг локального GeoJSON файла.
+  /// Возвращает список полигонов: List< Polygon >, где Polygon = List< Ring >, Ring = List< Point >
+  static Future<List<List<List<List<double>>>>> parseHuntingGrounds(File file) async {
     try {
       final content = await file.readAsString();
       final json = jsonDecode(content);
-      List<List<List<double>>> allPolygons = [];
+      List<List<List<List<double>>>> allPolygons = [];
 
       if (json['type'] == 'FeatureCollection' && json['features'] is List) {
         for (var feature in json['features']) {
