@@ -17,6 +17,40 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
   bool _isLoading = true;
   String? _downloadingRegionId;
   double _downloadProgress = 0.0;
+  List<String> _debugMessages = [];
+
+  void _addDebug(String msg) {
+    _debugMessages.add(msg);
+    debugPrint('[HUNTING] $msg');
+  }
+
+  void _showDebugDialog() {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Debug Log'),
+        content: SingleChildScrollView(
+          child: Text(
+            _debugMessages.isEmpty ? 'Нет сообщений' : _debugMessages.join('\n'),
+            style: const TextStyle(fontSize: 11, fontFamily: 'monospace'),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              setState(() => _debugMessages.clear());
+              Navigator.of(ctx).pop();
+            },
+            child: const Text('Очистить'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Закрыть'),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   void initState() {
@@ -28,7 +62,7 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
     setState(() => _isLoading = true);
     try {
       final response = await _dio.get(
-        'https://officier1973-hub.github.io/GeoHunt/hunting-areas/index.json',
+        'https://your-github-username.github.io/GeoHunt/hunting-areas/index.json',
       );
       setState(() {
         _regions = List<Map<String, dynamic>>.from(response.data);
@@ -59,12 +93,17 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
       _downloadProgress = 0.0;
     });
 
+    _debugMessages.clear();
+    _addDebug('Начало загрузки: $id');
+
     try {
       final path = await _getLocalPath();
       final savePath = '$path/$fileName';
+      
+      _addDebug('Путь сохранения: $savePath');
 
       await _dio.download(
-        'https://officier1973-hub.github.io/GeoHunt/hunting-areas/$fileName',
+        'https://your-github-username.github.io/GeoHunt/hunting-areas/$fileName',
         savePath,
         onReceiveProgress: (received, total) {
           if (total != -1) {
@@ -73,21 +112,42 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
         },
       );
 
+      _addDebug('Файл скачан, размер: ${File(savePath).lengthSync()} байт');
+
+      // Проверяем, что файл существует
+      final file = File(savePath);
+      if (!await file.exists()) {
+        _addDebug('ОШИБКА: файл не существует после скачивания!');
+        setState(() => _downloadingRegionId = null);
+        return;
+      }
+
+      // Сохраняем путь в SharedPreferences
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('hunting_area_path_$id', savePath);
+      final key = 'hunting_area_path_$id';
+      _addDebug('Сохраняем ключ: $key');
+      _addDebug('Значение: $savePath');
+      
+      final saved = await prefs.setString(key, savePath);
+      _addDebug('Сохранено успешно: $saved');
+
+      // Проверяем, что путь действительно сохранился
+      final checkPath = prefs.getString(key);
+      _addDebug('Проверка чтения: $checkPath');
 
       setState(() => _downloadingRegionId = null);
+      
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Регион успешно загружен для офлайн-использования')),
         );
+        _showDebugDialog();
       }
     } catch (e) {
+      _addDebug('ОШИБКА загрузки: $e');
       setState(() => _downloadingRegionId = null);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Ошибка загрузки: $e')),
-        );
+        _showDebugDialog();
       }
     }
   }
@@ -117,6 +177,12 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Границы охотугодий'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.bug_report),
+            onPressed: _showDebugDialog,
+          ),
+        ],
       ),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
