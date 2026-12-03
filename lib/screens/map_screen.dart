@@ -527,7 +527,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     
     for (final id in regionIds) {
       final path = prefs.getString('hunting_area_path_$id');
-      debugPrint('[DEBUG] Проверяем регион $id, путь: $path');
+      debugPrint('[DEBUG] Регион $id, путь из prefs: $path');
       
       if (path != null) {
         final file = File(path);
@@ -535,21 +535,30 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         debugPrint('[DEBUG] Файл существует: $exists');
         
         if (exists) {
-          final polygons = await GeoUtils.parseHuntingGrounds(file);
-          debugPrint('[DEBUG] Загружено полигонов: ${polygons.length}');
-          _huntingPolygons.addAll(polygons);
+          try {
+            final content = await file.readAsString();
+            debugPrint('[DEBUG] Размер файла: ${content.length} символов');
+            debugPrint('[DEBUG] Первые 200 символов: ${content.substring(0, content.length > 200 ? 200 : content.length)}');
+            
+            final polygons = await GeoUtils.parseHuntingGrounds(file);
+            debugPrint('[DEBUG] Загружено полигонов: ${polygons.length}');
+            _huntingPolygons.addAll(polygons);
+          } catch (e) {
+            debugPrint('[DEBUG] Ошибка чтения файла: $e');
+          }
+        } else {
+          debugPrint('[DEBUG] Файл НЕ существует по пути: $path');
         }
+      } else {
+        debugPrint('[DEBUG] Путь для региона $id НЕ найден в SharedPreferences');
       }
     }
 
-    debugPrint('[DEBUG] Всего полигонов: ${_huntingPolygons.length}');
-    debugPrint('[DEBUG] _mapCtrl != null: ${_mapCtrl != null}');
-    debugPrint('[DEBUG] _huntingLayerVisible: $_huntingLayerVisible');
+    debugPrint('[DEBUG] ИТОГО полигонов: ${_huntingPolygons.length}');
 
     if (_huntingPolygons.isNotEmpty && _mapCtrl != null && _huntingLayerVisible) {
       await _drawHuntingLayer();
     } else {
-      debugPrint('[DEBUG] Условия не выполнены, слой не рисуем');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -562,7 +571,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     }
   }
 
-  // НОВАЯ МЕТОДИКА: Ручная перезагрузка слоя для тестирования
   Future<void> _reloadHuntingLayer() async {
     debugPrint('[DEBUG] Ручная перезагрузка слоя охотугодий');
     _huntingPolygons.clear();
@@ -605,8 +613,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         'hunting_grounds_source',
         'hunting_grounds_fill',
         FillLayerProperties(
-          fillColor: '#FF000080', // Ярко-красный полупрозрачный
-          fillOutlineColor: '#FF0000FF', // Ярко-красная граница
+          fillColor: '#FF000080',
+          fillOutlineColor: '#FF0000FF',
         ),
       );
       debugPrint('[DEBUG] Fill layer добавлен');
@@ -1481,7 +1489,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
             tooltip: _mySosActive ? 'Отменить SOS' : 'Подать сигнал SOS',
             onPressed: _toggleMySos,
           ),
-          // НОВАЯ КНОПКА: Ручная перезагрузка слоя охотугодий
           IconButton(
             icon: const Icon(Icons.refresh, color: Colors.green),
             tooltip: 'Перезагрузить охотугодья',
