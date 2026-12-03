@@ -20,6 +20,7 @@ import '../track_exporter.dart';
 import '../track_recorder.dart';
 import '../utils/geo_utils.dart';
 import 'home_screen.dart';
+import 'hunting_areas_screen.dart';
 import 'settings_screen.dart';
 import 'tracks_history_screen.dart';
 
@@ -95,12 +96,12 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   final AudioPlayer _audioPlayer = AudioPlayer();
   final AudioPlayer _borderAlertPlayer = AudioPlayer();
 
+  // Охотугодья
   List<List<List<List<double>>>> _huntingPolygons = [];
   bool _isInsideHuntingGround = false;
+  bool _borderStateInitialized = false; // молча запоминаем состояние при старте
   bool _huntingLayerVisible = true;
   bool _huntingLayerAdded = false;
-
-  List<String> _debugMessages = [];
 
   static const String _satelliteTileUrl =
       'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
@@ -109,47 +110,12 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
   final List<String> _styleNames = ['Улицы', 'Спутник', 'Гибрид'];
 
-  void _addDebug(String msg) {
-    _debugMessages.add(msg);
-    debugPrint('[DEBUG] $msg');
-  }
-
-  void _showDebugDialog() {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Debug Log'),
-        content: SingleChildScrollView(
-          child: Text(
-            _debugMessages.isEmpty ? 'Нет сообщений' : _debugMessages.join('\n'),
-            style: const TextStyle(fontSize: 11, fontFamily: 'monospace'),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () {
-              setState(() => _debugMessages.clear());
-              Navigator.of(ctx).pop();
-            },
-            child: const Text('Очистить'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Закрыть'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  // Конвертация [lat, lon] -> [lon, lat] для MapLibre/GeoJSON
-  List<List<List<List<double>>>> _convertToGeoJsonFormat(List<List<List<List<double>>>> polygons) {
+  // [lat, lon] -> [lon, lat] для MapLibre/GeoJSON
+  List<List<List<List<double>>>> _convertToGeoJsonFormat(
+      List<List<List<List<double>>>> polygons) {
     return polygons.map((polygon) {
       return polygon.map((ring) {
-        return ring.map((point) {
-          // point = [lat, lon] -> [lon, lat]
-          return [point[1], point[0]];
-        }).toList();
+        return ring.map((point) => [point[1], point[0]]).toList();
       }).toList();
     }).toList();
   }
@@ -204,15 +170,12 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     final lat1 = center.latitude * math.pi / 180.0;
     final lon1 = center.longitude * math.pi / 180.0;
     final angularDist = distanceMeters / earthRadius;
-
     final sinLat1 = math.sin(lat1);
     final cosLat1 = math.cos(lat1);
     final sinDist = math.sin(angularDist);
     final cosDist = math.cos(angularDist);
-
     final lat2 = math.asin(sinLat1 * cosDist + cosLat1 * sinDist * math.cos(bearingRad));
     final lon2 = lon1 + math.atan2(math.sin(bearingRad) * sinDist * cosLat1, cosDist - sinLat1 * math.sin(lat2));
-
     return [lon2 * 180.0 / math.pi, lat2 * 180.0 / math.pi];
   }
 
@@ -222,13 +185,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     const size = 64.0;
     const radius = size / 2 - 3;
     const center = Offset(size / 2, size / 2);
-
     final paintFill = Paint()..color = backgroundColor;
     canvas.drawCircle(center, radius, paintFill);
-
     final paintBorder = Paint()..color = Colors.white..style = PaintingStyle.stroke..strokeWidth = 3.0;
     canvas.drawCircle(center, radius, paintBorder);
-
     final textPainter = TextPainter(
       text: TextSpan(
         text: String.fromCharCode(icon.codePoint),
@@ -238,7 +198,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     );
     textPainter.layout();
     textPainter.paint(canvas, Offset((size - textPainter.width) / 2, (size - textPainter.height) / 2));
-
     final picture = recorder.endRecording();
     final image = await picture.toImage(size.toInt(), size.toInt());
     final data = await image.toByteData(format: ui.ImageByteFormat.png);
@@ -249,18 +208,14 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-
     _initTrackingService();
-
     _audioPlayer.setAudioContext(AudioContext(
       android: AudioContextAndroid(isSpeakerphoneOn: true, stayAwake: true, contentType: AndroidContentType.sonification, usageType: AndroidUsageType.alarm, audioFocus: AndroidAudioFocus.gainTransient),
     ));
-
     _sirenPlayer.setReleaseMode(ReleaseMode.loop);
     _sirenPlayer.setAudioContext(AudioContext(
       android: AudioContextAndroid(isSpeakerphoneOn: true, stayAwake: true, contentType: AndroidContentType.sonification, usageType: AndroidUsageType.alarm, audioFocus: AndroidAudioFocus.gainTransient),
     ));
-
     AppSettings.load().then((_) async {
       await _restoreActiveTrack();
       if (mounted) setState(() {});
@@ -268,7 +223,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       _startCompass();
       _syncMyLocationLayers(updateRings: true, updateTrack: true);
     });
-
     TrackRecorder.syncPendingTracks();
     _subscribeToGroupHunters();
     _subscribeToEvents();
@@ -281,7 +235,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       try {
         await FlutterLocalNotificationsPlugin().resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()?.requestNotificationsPermission();
       } catch (e) {
-        _addDebug('Ошибка запроса разрешения на уведомления: $e');
+        debugPrint('Ошибка запроса разрешения на уведомления: $e');
       }
     }
     final service = FlutterBackgroundService();
@@ -336,7 +290,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   Future<void> _showStopTrackDialog() async {
     final defaultTitle = TrackRecorder.defaultTrackTitle(_trackStartedAt ?? DateTime.now().toUtc());
     final titleCtrl = TextEditingController(text: defaultTitle);
-
     final action = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -361,12 +314,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         ],
       ),
     );
-
     final enteredTitle = titleCtrl.text.trim();
     titleCtrl.dispose();
-
     if (action == null || action == 'continue') return;
-
     if (action == 'discard') {
       await TrackRecorder.discardActiveTrack();
       if (!mounted) return;
@@ -382,7 +332,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       _toast('Запись трека сброшена');
       return;
     }
-
     if (action == 'save') {
       final uploaded = await TrackRecorder.finishAndSaveTrack(title: enteredTitle);
       if (!mounted) return;
@@ -413,19 +362,16 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     _heartbeatTimer?.cancel();
     _freshnessTimer?.cancel();
     _trackUiTimer?.cancel();
-
     _audioPlayer.dispose();
     _sirenPlayer.stop();
     _sirenPlayer.dispose();
     _borderAlertPlayer.dispose();
-
     super.dispose();
   }
 
   void _showLegend() {
     const myColor = Color(0xFF2E7D32);
     final now = DateTime.now().toUtc();
-
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -490,7 +436,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   Future<void> _toggleOfflineMode(bool value) async {
     setState(() => _isOfflineMode = value);
     if (!kIsWeb && Platform.isAndroid) {
-      try { await setOffline(value); } catch (e) { _addDebug('setOffline error: $e'); }
+      try { await setOffline(value); } catch (e) { debugPrint('setOffline error: $e'); }
     }
     if (!mounted) return;
     if (_isOfflineMode) {
@@ -504,6 +450,20 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     await AppSettings.saveShowDistanceRings(value);
     if (mounted) setState(() {});
     await _syncMyLocationLayers(updateRings: true);
+  }
+
+  // Переключение видимости слоя охотугодий (чекбокс в меню)
+  Future<void> _toggleHuntingLayer(bool value) async {
+    setState(() => _huntingLayerVisible = value);
+    final ctrl = _mapCtrl;
+    if (ctrl == null) return;
+    if (value) {
+      await _drawHuntingLayer();
+    } else {
+      try { await ctrl.removeLayer('hunting_grounds_fill'); } catch (_) {}
+      try { await ctrl.removeSource('hunting_grounds_source'); } catch (_) {}
+      _huntingLayerAdded = false;
+    }
   }
 
   Future<void> _exportGroupEvents() async {
@@ -529,7 +489,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   Future<void> _updateStyleLayers() async {
     final ctrl = _mapCtrl;
     if (ctrl == null) return;
-
     try {
       try { await ctrl.removeLayer('satellite_layer'); } catch (_) {}
       try { await ctrl.removeSource('satellite_source'); } catch (_) {}
@@ -537,7 +496,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       try { await ctrl.removeLayer('roads_layer'); } catch (_) {}
       try { await ctrl.removeLayer('roads_casing_layer'); } catch (_) {}
       try { await ctrl.removeLayer('labels_layer'); } catch (_) {}
-      
       try { await ctrl.removeLayer('hunting_grounds_fill'); } catch (_) {}
       try { await ctrl.removeSource('hunting_grounds_source'); } catch (_) {}
       _huntingLayerAdded = false;
@@ -546,7 +504,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         await ctrl.addSource('satellite_source', RasterSourceProperties(tiles: [_satelliteTileUrl], tileSize: 256, minzoom: 0, maxzoom: 17, attribution: 'Tiles &copy; Esri &mdash; Source: Esri, Maxar, Earthstar Geographics'));
         await ctrl.addRasterLayer('satellite_source', 'satellite_layer', RasterLayerProperties());
       }
-
       if (_currentStyleIndex == 2) {
         await ctrl.addLineLayer('openmaptiles', 'waterway_layer', LineLayerProperties(lineColor: '#4FC3F7', lineWidth: 1.2, lineOpacity: 0.65), sourceLayer: 'waterway');
         await ctrl.addLineLayer('openmaptiles', 'roads_casing_layer', LineLayerProperties(lineColor: '#000000', lineWidth: 3.0, lineOpacity: 0.45, lineCap: 'round', lineJoin: 'round'), sourceLayer: 'transportation');
@@ -560,146 +517,78 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       await _updateOthersLayer();
       await _updateEventsLayer();
       await _syncMyLocationLayers(updateRings: true, updateTrack: true);
-      
+
       if (_huntingPolygons.isNotEmpty && _huntingLayerVisible) {
         await _drawHuntingLayer();
       }
     } catch (e) {
-      _addDebug('Error updating style layers: $e');
+      debugPrint('Error updating style layers: $e');
     }
   }
 
   Future<void> _loadAndDrawHuntingGrounds() async {
-    _addDebug('=== НАЧАЛО ЗАГРУЗКИ ===');
-    
     final prefs = await SharedPreferences.getInstance();
-    final List<String> regionIds = ['76_yar', '50_mo']; 
-    
+    final List<String> regionIds = ['76_yar', '50_mo'];
+    _huntingPolygons.clear();
+    _borderStateInitialized = false; // после загрузки — молча инициализируем состояние
+
     for (final id in regionIds) {
       final path = prefs.getString('hunting_area_path_$id');
-      _addDebug('Регион: $id');
-      _addDebug('Путь: ${path ?? "НЕ НАЙДЕН"}');
-      
       if (path != null) {
         final file = File(path);
-        final exists = await file.exists();
-        _addDebug('Файл существует: $exists');
-        
-        if (exists) {
-          try {
-            final content = await file.readAsString();
-            _addDebug('Размер: ${content.length} символов');
-            
-            final polygons = await GeoUtils.parseHuntingGrounds(file);
-            _addDebug('Полигонов: ${polygons.length}');
-            _huntingPolygons.addAll(polygons);
-          } catch (e) {
-            _addDebug('ОШИБКА чтения: $e');
-          }
+        if (await file.exists()) {
+          final polygons = await GeoUtils.parseHuntingGrounds(file);
+          _huntingPolygons.addAll(polygons);
         }
       }
-      _addDebug('---');
     }
-
-    _addDebug('ИТОГО полигонов: ${_huntingPolygons.length}');
-    _addDebug('Карта готова: ${_mapCtrl != null}');
 
     if (_huntingPolygons.isNotEmpty && _mapCtrl != null && _huntingLayerVisible) {
       await _drawHuntingLayer();
     }
-    _addDebug('=== КОНЕЦ ЗАГРУЗКИ ===');
-  }
-
-  Future<void> _reloadHuntingLayer() async {
-    _debugMessages.clear();
-    _huntingPolygons.clear();
-    _huntingLayerAdded = false;
-    await _loadAndDrawHuntingGrounds();
-    _showDebugDialog();
   }
 
   Future<void> _drawHuntingLayer() async {
     final ctrl = _mapCtrl;
-    if (ctrl == null || _huntingPolygons.isEmpty) {
-      _addDebug('Не рисуем: ctrl=$ctrl, polygons=${_huntingPolygons.length}');
-      return;
-    }
-
+    if (ctrl == null || _huntingPolygons.isEmpty) return;
     try {
-      _addDebug('Рисуем ${_huntingPolygons.length} полигонов');
-      
-      // Конвертируем [lat, lon] -> [lon, lat] для MapLibre
       final geoJsonPolygons = _convertToGeoJsonFormat(_huntingPolygons);
-      
       final features = geoJsonPolygons.map((polygon) {
         return {
           'type': 'Feature',
-          'geometry': {
-            'type': 'Polygon',
-            'coordinates': polygon,
-          },
+          'geometry': {'type': 'Polygon', 'coordinates': polygon},
           'properties': {'name': 'Охотугодье'}
         };
       }).toList();
-
-      final geoJson = {
-        'type': 'FeatureCollection',
-        'features': features,
-      };
+      final geoJson = {'type': 'FeatureCollection', 'features': features};
 
       if (_huntingLayerAdded) {
-        _addDebug('Слой уже добавлен, обновляем данные');
         await ctrl.setGeoJsonSource('hunting_grounds_source', geoJson);
-        _addDebug('✅ Данные обновлены');
         return;
       }
 
       try { await ctrl.removeLayer('hunting_grounds_fill'); } catch (_) {}
       try { await ctrl.removeSource('hunting_grounds_source'); } catch (_) {}
-      
       await Future.delayed(const Duration(milliseconds: 100));
 
       await ctrl.addGeoJsonSource('hunting_grounds_source', geoJson);
-      _addDebug('Source добавлен');
-      
       await ctrl.addFillLayer(
         'hunting_grounds_source',
         'hunting_grounds_fill',
         FillLayerProperties(
-          fillColor: '#FF000080',
-          fillOutlineColor: '#FF0000FF',
+          fillColor: '#FF000033',          // ~20% — прозрачно, спутник просвечивает
+          fillOutlineColor: '#FF0000C0',   // контур заметный, но не глушит
+          fillAntialias: true,
         ),
       );
-      _addDebug('✅ Fill layer добавлен');
-      
       _huntingLayerAdded = true;
-
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('✅ Слой добавлен! Полигонов: ${_huntingPolygons.length}'),
-            backgroundColor: Colors.green,
-            duration: const Duration(seconds: 4),
-          ),
-        );
-      }
     } catch (e) {
-      _addDebug('❌ Ошибка отрисовки: $e');
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('❌ Ошибка: $e'),
-            backgroundColor: Colors.red,
-            duration: const Duration(seconds: 4),
-          ),
-        );
-      }
+      debugPrint('Ошибка отрисовки слоя охотугодий: $e');
     }
   }
 
   void _checkHuntingGroundBorder(double lat, double lon) {
     if (_huntingPolygons.isEmpty) return;
-
     bool currentlyInside = false;
     for (var polygon in _huntingPolygons) {
       if (GeoUtils.isPointInPolygon(lat, lon, polygon)) {
@@ -707,7 +596,12 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         break;
       }
     }
-
+    // При первой позиции молча запоминаем состояние — без ложной сирены
+    if (!_borderStateInitialized) {
+      _borderStateInitialized = true;
+      _isInsideHuntingGround = currentlyInside;
+      return;
+    }
     if (!_isInsideHuntingGround && currentlyInside) {
       _isInsideHuntingGround = true;
       _triggerBorderAlert();
@@ -718,15 +612,13 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
   void _triggerBorderAlert() {
     if (!mounted) return;
-    
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
-        content: Text('⚠️ Внимание: Пересечение границы охотугодья! Проверьте путёвку.'),
+        content: Text('⚠️ Пересечение границы охотугодья! Проверьте путёвку.'),
         backgroundColor: Colors.redAccent,
         duration: Duration(seconds: 5),
       ),
     );
-
     _borderAlertPlayer.play(AssetSource('sounds/sos_siren.mp3'));
     Future.delayed(const Duration(seconds: 3), () {
       _borderAlertPlayer.stop();
@@ -742,7 +634,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       return;
     }
     _myLayersSyncInProgress = true;
-
     try {
       if (updateRings) await _updateDistanceRingsLayerInternal();
       if (updateTrack) await _updateActiveTrackLayerInternal();
@@ -763,7 +654,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   Future<void> _updateActiveTrackLayerInternal() async {
     final ctrl = _mapCtrl;
     if (ctrl == null) return;
-
     try {
       if (!_isRecordingTrack || _activeTrackPoints.length < 2) {
         _trackLayersReady = false;
@@ -772,32 +662,26 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         try { await ctrl.removeSource('active_track_source'); } catch (_) {}
         return;
       }
-
       final coords = _activeTrackPoints.map((p) => [p.lon, p.lat]).toList();
       final geoJson = {'type': 'Feature', 'geometry': {'type': 'LineString', 'coordinates': coords}, 'properties': {}};
-
       if (_trackLayersReady) {
         try { await ctrl.setGeoJsonSource('active_track_source', geoJson); return; } catch (_) { _trackLayersReady = false; }
       }
-
       try { await ctrl.removeLayer('active_track_layer'); } catch (_) {}
       try { await ctrl.removeLayer('active_track_casing_layer'); } catch (_) {}
       try { await ctrl.removeSource('active_track_source'); } catch (_) {}
-
       await ctrl.addGeoJsonSource('active_track_source', geoJson);
       await ctrl.addLineLayer('active_track_source', 'active_track_casing_layer', LineLayerProperties(lineColor: '#000000', lineWidth: 5.5, lineOpacity: 0.65, lineCap: 'round', lineJoin: 'round'), belowLayerId: _userLayerReady ? 'user_location_layer' : null);
       await ctrl.addLineLayer('active_track_source', 'active_track_layer', LineLayerProperties(lineColor: '#FFB300', lineWidth: 3.5, lineOpacity: 0.95, lineCap: 'round', lineJoin: 'round'), belowLayerId: _userLayerReady ? 'user_location_layer' : null);
-
       _trackLayersReady = true;
     } catch (e) {
-      _addDebug('Ошибка обновления слоя активного трека: $e');
+      debugPrint('Ошибка обновления слоя активного трека: $e');
     }
   }
 
   Future<void> _updateDistanceRingsLayerInternal() async {
     final ctrl = _mapCtrl;
     if (ctrl == null) return;
-
     try {
       final pos = _myPos;
       if (!AppSettings.showDistanceRings || pos == null || AppSettings.ringDistancesMeters.isEmpty) {
@@ -809,11 +693,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         try { await ctrl.removeSource('distance_rings_source'); } catch (_) {}
         return;
       }
-
       const int segments = 64;
       final ringFeatures = <Map<String, dynamic>>[];
       final labelFeatures = <Map<String, dynamic>>[];
-
       for (final meters in AppSettings.ringDistancesMeters) {
         final coords = <List<double>>[];
         for (int i = 0; i < segments; i++) {
@@ -821,15 +703,12 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           coords.add(_destinationPoint(pos, meters.toDouble(), theta));
         }
         if (coords.isNotEmpty) coords.add(List<double>.from(coords.first));
-
         ringFeatures.add({'type': 'Feature', 'geometry': {'type': 'LineString', 'coordinates': coords}, 'properties': {'meters': meters}});
         final northPoint = _destinationPoint(pos, meters.toDouble(), 0.0);
         labelFeatures.add({'type': 'Feature', 'geometry': {'type': 'Point', 'coordinates': northPoint}, 'properties': {'label': _formatRingDistance(meters)}});
       }
-
       final ringsGeoJson = {'type': 'FeatureCollection', 'features': ringFeatures};
       final labelsGeoJson = {'type': 'FeatureCollection', 'features': labelFeatures};
-
       if (_ringsLayersReady) {
         try {
           await ctrl.setGeoJsonSource('distance_rings_source', ringsGeoJson);
@@ -837,23 +716,19 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           return;
         } catch (_) { _ringsLayersReady = false; }
       }
-
       try { await ctrl.removeLayer('distance_rings_labels_layer'); } catch (_) {}
       try { await ctrl.removeLayer('distance_rings_layer'); } catch (_) {}
       try { await ctrl.removeLayer('distance_rings_casing_layer'); } catch (_) {}
       try { await ctrl.removeSource('distance_rings_labels_source'); } catch (_) {}
       try { await ctrl.removeSource('distance_rings_source'); } catch (_) {}
-
       await ctrl.addGeoJsonSource('distance_rings_source', ringsGeoJson);
       await ctrl.addGeoJsonSource('distance_rings_labels_source', labelsGeoJson);
-
       await ctrl.addLineLayer('distance_rings_source', 'distance_rings_casing_layer', LineLayerProperties(lineColor: '#000000', lineWidth: 3.0, lineOpacity: 0.35), belowLayerId: _userLayerReady ? 'user_location_layer' : null);
       await ctrl.addLineLayer('distance_rings_source', 'distance_rings_layer', LineLayerProperties(lineColor: '#29B6F6', lineWidth: 1.5, lineOpacity: 0.9), belowLayerId: _userLayerReady ? 'user_location_layer' : null);
       await ctrl.addSymbolLayer('distance_rings_source', 'distance_rings_labels_layer', SymbolLayerProperties(textField: ['get', 'label'], textSize: 11, textColor: '#E1F5FE', textHaloColor: '#000000', textHaloWidth: 1.8, textFont: ['Noto Sans Regular'], textAllowOverlap: false, textOffset: [0, -0.7]), minzoom: _labelsMinZoom, belowLayerId: _userLayerReady ? 'user_location_layer' : null);
-
       _ringsLayersReady = true;
     } catch (e) {
-      _addDebug('Ошибка обновления слоя кругов расстояния: $e');
+      debugPrint('Ошибка обновления слоя кругов расстояния: $e');
     }
   }
 
@@ -861,30 +736,25 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     final ctrl = _mapCtrl;
     final pos = _myPos;
     if (ctrl == null || pos == null) return;
-
     try {
       final bearing = _myBearing ?? 0.0;
       final geoJsonData = {'type': 'Feature', 'geometry': {'type': 'Point', 'coordinates': [pos.longitude, pos.latitude]}, 'properties': {'bearing': bearing}};
-
       if (_userLayerReady) {
         try { await ctrl.setGeoJsonSource('user_location_source', geoJsonData); return; } catch (_) { _userLayerReady = false; }
       }
-
       try { await ctrl.removeLayer('user_location_layer'); } catch (_) {}
       try { await ctrl.removeSource('user_location_source'); } catch (_) {}
-
       await ctrl.addGeoJsonSource('user_location_source', geoJsonData);
       await ctrl.addSymbolLayer('user_location_source', 'user_location_layer', SymbolLayerProperties(iconImage: 'user_arrow', iconSize: 2.5, iconRotate: ['get', 'bearing'], iconRotationAlignment: 'map', iconAnchor: 'center', iconAllowOverlap: true, iconIgnorePlacement: true));
       _userLayerReady = true;
     } catch (e) {
-      _addDebug('Ошибка обновления слоя пользователя: $e');
+      debugPrint('Ошибка обновления слоя пользователя: $e');
     }
   }
 
   void _subscribeToEvents() {
     final groupId = AppSession.groupId;
     if (groupId == null) return;
-
     _eventsSub?.cancel();
     _eventsSub = Supabase.instance.client.from('events').stream(primaryKey: ['id']).eq('group_id', groupId).order('created_at', ascending: false).listen((rows) {
       if (!mounted) return;
@@ -903,7 +773,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       }
       setState(() => _events = rows);
       _updateEventsLayer();
-    }, onError: (e) => _addDebug('Ошибка подписки на события: $e'));
+    }, onError: (e) => debugPrint('Ошибка подписки на события: $e'));
   }
 
   Future<void> _playEventSound(String type) async {
@@ -911,7 +781,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       if (type == 'spotted') await _audioPlayer.play(AssetSource('sounds/sound_spotted.mp3'));
       else if (type == 'wounded') await _audioPlayer.play(AssetSource('sounds/sound_wounded.mp3'));
       else if (type == 'harvested') await _audioPlayer.play(AssetSource('sounds/sound_harvested.mp3'));
-    } catch (e) { _addDebug('Ошибка воспроизведения звука: $e'); }
+    } catch (e) { debugPrint('Ошибка воспроизведения звука: $e'); }
   }
 
   void _startHeartbeat() {
@@ -924,7 +794,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     if (hunterId == null) return;
     try {
       await Supabase.instance.client.from('hunters').update({'updated_at': DateTime.now().toUtc().toIso8601String()}).eq('id', hunterId);
-    } catch (e) { _addDebug('Heartbeat error: $e'); }
+    } catch (e) { debugPrint('Heartbeat error: $e'); }
   }
 
   void _startFreshnessTimer() {
@@ -958,7 +828,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     final groupId = AppSession.groupId;
     final myId = AppSession.hunterId;
     if (groupId == null || myId == null) return;
-
     _huntersSub?.cancel();
     _huntersSub = Supabase.instance.client.from('hunters').stream(primaryKey: ['id']).eq('group_id', groupId).listen((rows) {
       for (final row in rows) {
@@ -975,21 +844,19 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       if (!mounted) return;
       setState(() => _otherHunters = others);
       _updateOthersLayer();
-    }, onError: (e) => _addDebug('Ошибка подписки на охотников: $e'));
+    }, onError: (e) => debugPrint('Ошибка подписки на охотников: $e'));
   }
 
   Future<void> _triggerIncomingSos(String name) async {
     try {
       await _sirenPlayer.stop();
       await _sirenPlayer.play(AssetSource('sounds/sos_siren.mp3'));
-    } catch (e) { _addDebug('Ошибка сирены: $e'); }
-
+    } catch (e) { debugPrint('Ошибка сирены: $e'); }
     if (!mounted) return;
     if (_sosDialogOpen) {
       _toast('SOS от $name!');
       return;
     }
-
     _sosDialogOpen = true;
     await showDialog<void>(
       context: context,
@@ -1016,7 +883,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   Future<void> _toggleMySos() async {
     final hunterId = AppSession.hunterId;
     if (hunterId == null) return;
-
     if (!_mySosActive) {
       final confirmed = await showDialog<bool>(
         context: context,
@@ -1031,7 +897,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       );
       if (confirmed != true) return;
     }
-
     try {
       final newState = !_mySosActive;
       await Supabase.instance.client.from('hunters').update({
@@ -1039,7 +904,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         'sos_at': newState ? DateTime.now().toUtc().toIso8601String() : null,
         'updated_at': DateTime.now().toUtc().toIso8601String(),
       }).eq('id', hunterId);
-
       setState(() => _mySosActive = newState);
       if (newState) _toast('Сигнал SOS отправлен!');
     } catch (e) {
@@ -1104,17 +968,13 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       ),
     );
     if (confirmed != true) return;
-
     if (_isRecordingTrack) await TrackRecorder.discardActiveTrack();
-
     final hunterId = AppSession.hunterId;
     await AppSession.clear();
     FlutterBackgroundService().invoke('stopService');
-
     if (hunterId != null) {
-      try { await Supabase.instance.client.from('hunters').delete().eq('id', hunterId); } catch (e) { _addDebug('Не удалось удалить охотника при выходе: $e'); }
+      try { await Supabase.instance.client.from('hunters').delete().eq('id', hunterId); } catch (e) { debugPrint('Не удалось удалить охотника при выходе: $e'); }
     }
-
     if (!mounted) return;
     Navigator.of(context).pushAndRemoveUntil(MaterialPageRoute(builder: (_) => const HomeScreen()), (_) => false);
   }
@@ -1140,11 +1000,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     }
     if (mounted) setState(() => _locating = true);
     _posSub?.cancel();
-
     _posSub = geo.Geolocator.getPositionStream(
       locationSettings: geo.LocationSettings(accuracy: AppSettings.gpsAccuracy, distanceFilter: 5),
     ).listen(_onPosition);
-
     try {
       final cur = await geo.Geolocator.getCurrentPosition(locationSettings: geo.LocationSettings(accuracy: AppSettings.gpsAccuracy));
       _onPosition(cur);
@@ -1164,7 +1022,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     _myAccuracy = pos.accuracy;
     _gpsHeading = pos.heading;
     _myBearing = _compassHeading ?? _gpsHeading ?? _myBearing;
-
     bool trackUpdated = false;
     if (_isRecordingTrack) {
       final added = await TrackRecorder.appendPoint(lat: pos.latitude, lon: pos.longitude, accuracy: pos.accuracy);
@@ -1177,18 +1034,14 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         trackUpdated = true;
       }
     }
-
     if (!mounted) return;
     setState(() {
       _myPos = newPos;
       _locating = false;
     });
-
     _checkHuntingGroundBorder(pos.latitude, pos.longitude);
-
     await _syncMyLocationLayers(updateRings: AppSettings.showDistanceRings, updateTrack: trackUpdated);
     await _updateMyPositionInDb(newPos);
-
     if (_firstFix && _mapCtrl != null) {
       _firstFix = false;
       await _mapCtrl!.animateCamera(CameraUpdate.newLatLngZoom(newPos, 15), duration: const Duration(milliseconds: 500));
@@ -1197,7 +1050,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       _pendingCenter = false;
       return;
     }
-
     if (_pendingCenter && _mapCtrl != null) {
       _pendingCenter = false;
       await _mapCtrl!.animateCamera(CameraUpdate.newLatLngZoom(newPos, 15), duration: const Duration(milliseconds: 500));
@@ -1209,11 +1061,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   Future<void> _updateMyPositionInDb(LatLng pos) async {
     final hunterId = AppSession.hunterId;
     if (hunterId == null) return;
-
     final now = DateTime.now();
     if (_lastDbUpdate != null && now.difference(_lastDbUpdate!) < AppSettings.dbInterval) return;
     _lastDbUpdate = now;
-
     try {
       await Supabase.instance.client.from('hunters').update({
         'lat': pos.latitude,
@@ -1221,7 +1071,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         'updated_at': DateTime.now().toUtc().toIso8601String(),
       }).eq('id', hunterId);
     } catch (e) {
-      _addDebug('Не удалось обновить позицию в БД: $e');
+      debugPrint('Не удалось обновить позицию в БД: $e');
     }
   }
 
@@ -1230,7 +1080,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   Future<void> _onStyleLoaded() async {
     final ctrl = _mapCtrl;
     if (ctrl == null) return;
-
     _userLayerReady = false;
     _ringsLayersReady = false;
     _trackLayersReady = false;
@@ -1240,23 +1089,18 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     _myLayersPendingUpdateTrack = false;
     _lastBearingUpdate = null;
     _huntingLayerAdded = false;
-
     try {
       final arrowBytes = await rootBundle.load('assets/icons/arrow.png');
       await ctrl.addImage('user_arrow', arrowBytes.buffer.asUint8List());
-
       final spottedBytes = await _createMapIcon(icon: Icons.remove_red_eye, backgroundColor: const Color(0xFFFFC107));
       await ctrl.addImage('event_spotted', spottedBytes);
-
       final woundedBytes = await _createMapIcon(icon: Icons.water_drop, backgroundColor: const Color(0xFFE64A19));
       await ctrl.addImage('event_wounded', woundedBytes);
-
       final harvestedBytes = await _createMapIcon(icon: Icons.track_changes, backgroundColor: const Color(0xFF388E3C));
       await ctrl.addImage('event_harvested', harvestedBytes);
     } catch (e) {
-      _addDebug('Не удалось загрузить/сгенерировать иконки: $e');
+      debugPrint('Не удалось загрузить/сгенерировать иконки: $e');
     }
-
     await _updateStyleLayers();
     await _loadAndDrawHuntingGrounds();
   }
@@ -1264,95 +1108,79 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   Future<void> _updateOthersLayer() async {
     final ctrl = _mapCtrl;
     if (ctrl == null) return;
-
     try {
       try { await ctrl.removeLayer('others_labels_layer'); } catch (_) {}
       try { await ctrl.removeLayer('others_layer'); } catch (_) {}
       try { await ctrl.removeSource('others_source'); } catch (_) {}
-
       if (_otherHunters.isEmpty) return;
       final now = DateTime.now().toUtc();
-
       final features = _otherHunters.map((h) {
         final name = (h['name'] ?? '').toString();
         final isSos = h['sos'] == true;
         final dt = _parseUpdatedAt(h['updated_at']);
         final age = dt != null ? now.difference(dt) : null;
         final isStale = age != null && age > _staleThreshold;
-
         String color; double radius; double strokeWidth;
-        if (isSos) { color = '#FF0000'; radius = 18.0; strokeWidth = 5.0; } 
-        else if (isStale) { color = '#9E9E9E'; radius = 12.0; strokeWidth = 3.0; } 
+        if (isSos) { color = '#FF0000'; radius = 18.0; strokeWidth = 5.0; }
+        else if (isStale) { color = '#9E9E9E'; radius = 12.0; strokeWidth = 3.0; }
         else { color = (h['color'] ?? '#1976D2').toString(); radius = 12.0; strokeWidth = 3.0; }
-
         String label = name;
         if (isSos) label = 'SOS! $name';
         else if (age != null && age > const Duration(minutes: 5)) label = '$name · ${_formatAge(age)}';
-
         return {
           'type': 'Feature',
           'geometry': {'type': 'Point', 'coordinates': [h['lon'], h['lat']]},
           'properties': {'name': name, 'color': color, 'label': label, 'radius': radius, 'strokeWidth': strokeWidth},
         };
       }).toList();
-
       await ctrl.addGeoJsonSource('others_source', {'type': 'FeatureCollection', 'features': features});
       await ctrl.addCircleLayer('others_source', 'others_layer', CircleLayerProperties(circleColor: ['to-color', ['get', 'color']], circleRadius: ['get', 'radius'], circleStrokeColor: '#FFFFFF', circleStrokeWidth: ['get', 'strokeWidth']), belowLayerId: _userLayerReady ? 'user_location_layer' : null);
       await ctrl.addSymbolLayer('others_source', 'others_labels_layer', SymbolLayerProperties(textField: ['get', 'label'], textSize: 12, textColor: '#FFFFFF', textHaloColor: '#000000', textHaloWidth: 2, textFont: ['Noto Sans Regular'], textAllowOverlap: false, textOffset: [0, -1.8]), minzoom: _labelsMinZoom, belowLayerId: _userLayerReady ? 'user_location_layer' : null);
     } catch (e) {
-      _addDebug('Ошибка обновления слоя других охотников: $e');
+      debugPrint('Ошибка обновления слоя других охотников: $e');
     }
   }
 
   Future<void> _updateEventsLayer() async {
     final ctrl = _mapCtrl;
     if (ctrl == null) return;
-
     try {
       try { await ctrl.removeLayer('events_labels_layer'); } catch (_) {}
       try { await ctrl.removeLayer('events_icons_layer'); } catch (_) {}
       try { await ctrl.removeSource('events_source'); } catch (_) {}
-
       if (_events.isEmpty) return;
       final now = DateTime.now().toUtc();
-
       final features = _events.map((e) {
         final type = e['type'] as String;
         final hunterName = e['hunter_name'] as String? ?? 'Охотник';
         final note = e['note'] as String?;
         final dt = _parseUpdatedAt(e['created_at']);
         final age = dt != null ? now.difference(dt) : null;
-
         String typeLabel = '', iconId = 'event_spotted';
-        if (type == 'spotted') { typeLabel = 'Видел'; iconId = 'event_spotted'; } 
-        else if (type == 'wounded') { typeLabel = 'Подранен'; iconId = 'event_wounded'; } 
+        if (type == 'spotted') { typeLabel = 'Видел'; iconId = 'event_spotted'; }
+        else if (type == 'wounded') { typeLabel = 'Подранен'; iconId = 'event_wounded'; }
         else if (type == 'harvested') { typeLabel = 'Добыт'; iconId = 'event_harvested'; }
-
         String label = '$hunterName: $typeLabel';
         if (note != null && note.isNotEmpty) label += ' ($note)';
         if (age != null && age > const Duration(minutes: 5)) label += ' · ${_formatAge(age)}';
-
         return {
           'type': 'Feature',
           'geometry': {'type': 'Point', 'coordinates': [e['lon'], e['lat']]},
           'properties': {'icon': iconId, 'label': label},
         };
       }).toList();
-
       await ctrl.addGeoJsonSource('events_source', {'type': 'FeatureCollection', 'features': features});
       await ctrl.addSymbolLayer('events_source', 'events_icons_layer', SymbolLayerProperties(iconImage: ['get', 'icon'], iconSize: 1.5, iconAllowOverlap: true, iconIgnorePlacement: true), belowLayerId: _userLayerReady ? 'user_location_layer' : null);
       await ctrl.addSymbolLayer('events_source', 'events_labels_layer', SymbolLayerProperties(textField: ['get', 'label'], textSize: 11, textColor: '#FFFFFF', textHaloColor: '#000000', textHaloWidth: 2, textFont: ['Noto Sans Regular'], textAllowOverlap: false, textOffset: [0, 2.0]), minzoom: _labelsMinZoom, belowLayerId: _userLayerReady ? 'user_location_layer' : null);
     } catch (e) {
-      _addDebug('Ошибка обновления слоя событий: $e');
+      debugPrint('Ошибка обновления слоя событий: $e');
     }
   }
 
   void _showEventBottomSheet() {
     if (_myPos == null) { _toast('Ожидание GPS-сигнала...'); return; }
-
     String selectedType = 'spotted';
     final noteCtrl = TextEditingController();
-
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -1433,9 +1261,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     final hunterId = AppSession.hunterId;
     final hunterName = AppSession.hunterName;
     final pos = _myPos;
-
     if (groupId == null || hunterId == null || hunterName == null || pos == null) return;
-
     try {
       await Supabase.instance.client.from('events').insert({
         'group_id': groupId,
@@ -1461,7 +1287,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     final normalized = ((_mapBearing % 360) + 360) % 360;
     final isRotated = normalized > 0.5 && normalized < 359.5;
     if (!isRotated) return const SizedBox.shrink();
-
     return Tooltip(
       message: 'Повернуть на север',
       child: GestureDetector(
@@ -1491,11 +1316,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         label: const Text('Запись трека'),
       );
     }
-
     final elapsed = _trackStartedAt != null ? DateTime.now().toUtc().difference(_trackStartedAt!) : Duration.zero;
     final timeStr = TrackRecorder.formatDuration(elapsed.isNegative ? Duration.zero : elapsed);
     final distStr = TrackRecorder.formatDistance(_activeTrackDistance);
-
     return Material(
       color: const Color(0xFFB71C1C).withOpacity(0.92),
       borderRadius: BorderRadius.circular(28),
@@ -1524,7 +1347,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final center = _lastCenter ?? _myPos ?? const LatLng(55.751244, 37.618423);
     final zoom = _lastZoom ?? (_myPos != null ? 15.0 : 3.0);
-
     final myRole = _roleLabel(AppSession.hunterRole);
     final myTitle = myRole.isEmpty ? (AppSession.hunterName ?? '') : '${AppSession.hunterName ?? ''} · $myRole';
 
@@ -1545,16 +1367,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
             tooltip: _mySosActive ? 'Отменить SOS' : 'Подать сигнал SOS',
             onPressed: _toggleMySos,
           ),
-          IconButton(
-            icon: const Icon(Icons.refresh, color: Colors.green),
-            tooltip: 'Перезагрузить охотугодья',
-            onPressed: _reloadHuntingLayer,
-          ),
-          IconButton(
-            icon: const Icon(Icons.bug_report, color: Colors.orange),
-            tooltip: 'Показать debug log',
-            onPressed: _showDebugDialog,
-          ),
           TextButton.icon(
             onPressed: _isSwitchingStyle ? null : _cycleStyle,
             icon: _isSwitchingStyle ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Icon(Icons.layers, color: Colors.white, size: 18),
@@ -1570,6 +1382,15 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                 _exportGroupEvents();
               } else if (value == 'rings') {
                 _toggleDistanceRings(!AppSettings.showDistanceRings);
+              } else if (value == 'hunting') {
+                _toggleHuntingLayer(!_huntingLayerVisible);
+              } else if (value == 'hunting_load') {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const HuntingAreasScreen()),
+                ).then((_) async {
+                  await _loadAndDrawHuntingGrounds();
+                });
               } else if (value == 'settings') {
                 Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen())).then((_) async {
                   await AppSettings.load();
@@ -1595,6 +1416,23 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                   leading: Icon(Icons.radar, color: AppSettings.showDistanceRings ? Colors.lightBlueAccent : Colors.white70),
                   title: Text('Круги (${AppSettings.ringDistancesMeters.map(AppSettings.formatRingDistance).join(' / ')})', maxLines: 2, overflow: TextOverflow.ellipsis),
                   trailing: Icon(AppSettings.showDistanceRings ? Icons.check_box : Icons.check_box_outline_blank, color: AppSettings.showDistanceRings ? Colors.lightBlueAccent : Colors.white54, size: 20),
+                ),
+              ),
+              PopupMenuItem<String>(
+                value: 'hunting',
+                child: ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(Icons.terrain, color: _huntingLayerVisible ? Colors.greenAccent : Colors.white70),
+                  title: const Text('Границы охотугодий'),
+                  trailing: Icon(_huntingLayerVisible ? Icons.check_box : Icons.check_box_outline_blank, color: _huntingLayerVisible ? Colors.greenAccent : Colors.white54, size: 20),
+                ),
+              ),
+              const PopupMenuItem<String>(
+                value: 'hunting_load',
+                child: ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(Icons.download),
+                  title: Text('Загрузить охотугодья'),
                 ),
               ),
               PopupMenuItem<String>(
@@ -1658,19 +1496,15 @@ class _CompassNeedlePainter extends CustomPainter {
     final cy = size.height / 2;
     final tipOffset = size.height * 0.42;
     final halfWidth = size.width * 0.17;
-
     final northPath = Path()..moveTo(cx, cy - tipOffset)..lineTo(cx + halfWidth, cy)..lineTo(cx - halfWidth, cy)..close();
     final southPath = Path()..moveTo(cx, cy + tipOffset)..lineTo(cx + halfWidth, cy)..lineTo(cx - halfWidth, cy)..close();
-
     final northPaint = Paint()..color = const Color(0xFFE53935)..style = PaintingStyle.fill;
     final southPaint = Paint()..color = Colors.white..style = PaintingStyle.fill;
     final borderPaint = Paint()..color = Colors.black54..style = PaintingStyle.stroke..strokeWidth = 0.8;
-
     canvas.drawPath(northPath, northPaint);
     canvas.drawPath(southPath, southPaint);
     canvas.drawPath(northPath, borderPaint);
     canvas.drawPath(southPath, borderPaint);
-
     canvas.drawCircle(Offset(cx, cy), 3.0, Paint()..color = const Color(0xFF263238));
     canvas.drawCircle(Offset(cx, cy), 3.0, Paint()..color = Colors.white70..style = PaintingStyle.stroke..strokeWidth = 1.0);
   }
