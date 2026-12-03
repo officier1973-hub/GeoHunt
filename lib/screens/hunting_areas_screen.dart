@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:dio/dio.dart';
@@ -17,6 +18,7 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
 
   final Dio _dio = Dio();
   List<Map<String, dynamic>> _regions = [];
+  Map<String, String> _regionStats = {}; // Статистика по каждому региону
   bool _isLoading = true;
   String? _downloadingRegionId;
   double _downloadProgress = 0.0;
@@ -37,6 +39,15 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
       final prefs = await SharedPreferences.getInstance();
       _activeRegionId = prefs.getString('hunting_area_active_region');
 
+      // Загружаем статистику по каждому региону
+      _regionStats.clear();
+      for (var region in regions) {
+        final id = region['id'] as String;
+        final fileName = region['file'] as String;
+        final stats = await _analyzeRegionFile(fileName);
+        _regionStats[id] = stats;
+      }
+
       setState(() {
         _regions = regions;
         _isLoading = false;
@@ -55,6 +66,68 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
     }
   }
 
+  // Анализ файла региона
+  Future<String> _analyzeRegionFile(String fileName) async {
+    final path = await _getLocalPath();
+    final file = File('$path/$fileName');
+    
+    if (!await file.exists()) {
+      return 'Не скачан';
+    }
+
+    try {
+      final content = await file.readAsString();
+      final json = jsonDecode(content);
+      
+      if (json == null) return 'Пустой файл';
+      
+      final type = json['type'];
+      int featureCount = 0;
+      int polygonCount = 0;
+      String geometryType = 'Неизвестно';
+      
+      if (type == 'FeatureCollection') {
+        final features = json['features'] as List?;
+        featureCount = features?.length ?? 0;
+        
+        for (var feature in features ?? []) {
+          final geom = feature['geometry'];
+          if (geom != null) {
+            final geomType = geom['type'] as String?;
+            if (geomType == 'Polygon') {
+              polygonCount++;
+              geometryType = 'Polygon';
+            } else if (geomType == 'MultiPolygon') {
+              final coords = geom['coordinates'] as List?;
+              polygonCount += coords?.length ?? 0;
+              geometryType = 'MultiPolygon';
+            } else if (geomType == 'LineString') {
+              polygonCount++;
+              geometryType = 'LineString';
+            } else if (geomType == 'MultiLineString') {
+              final coords = geom['coordinates'] as List?;
+              polygonCount += coords?.length ?? 0;
+              geometryType = 'MultiLineString';
+            }
+          }
+        }
+      } else if (type == 'Polygon') {
+        polygonCount = 1;
+        geometryType = 'Polygon';
+      } else if (type == 'MultiPolygon') {
+        final coords = json['coordinates'] as List?;
+        polygonCount = coords?.length ?? 0;
+        geometryType = 'MultiPolygon';
+      }
+      
+      final fileSizeMB = (await file.length()) / (1024 * 1024);
+      
+      return '$geometryType\n${polygonCount} полигонов\n${fileSizeMB.toStringAsFixed(2)} МБ';
+    } catch (e) {
+      return 'Ошибка: $e';
+    }
+  }
+
   Future<String> _getLocalPath() async {
     final directory = await getApplicationDocumentsDirectory();
     final huntingDir = Directory('${directory.path}/hunting_areas');
@@ -67,15 +140,6 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
   Future<bool> _isDownloaded(String fileName) async {
     final path = await _getLocalPath();
     return File('$path/$fileName').exists();
-  }
-
-  Future<int> _getFileSize(String fileName) async {
-    final path = await _getLocalPath();
-    final file = File('$path/$fileName');
-    if (await file.exists()) {
-      return await file.length();
-    }
-    return 0;
   }
 
   Future<void> _downloadRegion(String id, String fileName) async {
@@ -96,24 +160,12 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
       final file = File(savePath);
       if (!await file.exists()) throw 'Файл не создан';
       
-      final fileSize = await file.length();
-      final fileSizeMB = fileSize / (1024 * 1024);
-      
-      // Предупреждение если файл больше 10 МБ
-      if (fileSizeMB > 10) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Файл большой (${fileSizeMB.toStringAsFixed(1)} МБ). Рекомендуется упростить через mapshaper.org'),
-              backgroundColor: Colors.orange,
-              duration: const Duration(seconds: 4),
-            ),
-          );
-        }
-      }
-      
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('hunting_area_path_$id', savePath);
+      
+      // Обновляем статистику
+      _regionStats[id] = await _analyzeRegionFile(fileName);
+      
       setState(() => _downloadingRegionId = null);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -141,17 +193,16 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
         await prefs.remove('hunting_area_active_region');
         setState(() => _activeRegionId = null);
       }
+      _regionStats[id] = 'Не скачан';
       setState(() {});
     } catch (e) {
       debugPrint('Ошибка удаления: $e');
     }
   }
 
-  // Переключение чекбокса с ограничением в один регион
   Future<void> _toggleRegion(String id) async {
     final prefs = await SharedPreferences.getInstance();
     
-    // Проверяем, что файл скачан
     final region = _regions.firstWhere((r) => r['id'] == id, orElse: () => {});
     final fileName = region['file'] as String?;
     if (fileName != null && !await _isDownloaded(fileName)) {
@@ -166,7 +217,6 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
       return;
     }
 
-    // Если уже активен — выключаем
     if (_activeRegionId == id) {
       await prefs.remove('hunting_area_active_region');
       setState(() => _activeRegionId = null);
@@ -176,7 +226,6 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
         );
       }
     } else {
-      // Включаем новый (автоматически отключает предыдущий)
       await prefs.setString('hunting_area_active_region', id);
       setState(() => _activeRegionId = id);
       if (mounted) {
@@ -207,7 +256,7 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
                   child: Padding(
                     padding: const EdgeInsets.all(24),
                     child: Text(
-                      'Каталог пуст.\nURL: $baseUrl/index.json\n\nПроверьте, что файл index.json лежит в папке docs/hunting-areas/ репозитория.',
+                      'Каталог пуст.\nURL: $baseUrl/index.json',
                       textAlign: TextAlign.center,
                       style: const TextStyle(color: Colors.white70),
                     ),
@@ -223,6 +272,7 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
                     final size = (region['size_mb'] as num).toDouble();
                     final isActive = _activeRegionId == id;
                     final isDownloading = _downloadingRegionId == id;
+                    final stats = _regionStats[id] ?? 'Не скачан';
 
                     return FutureBuilder<bool>(
                       future: _isDownloaded(fileName),
@@ -236,7 +286,6 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                // Название и чекбокс
                                 Row(
                                   children: [
                                     Expanded(
@@ -259,10 +308,19 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
                                               color: Colors.grey[600],
                                             ),
                                           ),
+                                          if (isDownloaded) ...[
+                                            const SizedBox(height: 4),
+                                            Text(
+                                              stats,
+                                              style: TextStyle(
+                                                fontSize: 11,
+                                                color: Colors.blueGrey[400],
+                                              ),
+                                            ),
+                                          ],
                                         ],
                                       ),
                                     ),
-                                    // Чекбокс с ограничением в один регион
                                     Checkbox(
                                       value: isActive,
                                       activeColor: Colors.green,
@@ -274,7 +332,6 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
                                 ),
                                 const Divider(height: 1),
                                 const SizedBox(height: 8),
-                                // Кнопки действий
                                 if (isDownloading) ...[
                                   LinearProgressIndicator(value: _downloadProgress),
                                   const SizedBox(height: 8),
