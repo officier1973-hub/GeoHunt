@@ -14,6 +14,8 @@ class GeoUtils {
   }
 
   static bool _isPointInRing(double lat, double lon, List<List<double>> ring) {
+    if (ring.length < 3) return false;
+    
     int i, j = ring.length - 1;
     bool oddNodes = false;
 
@@ -33,7 +35,8 @@ class GeoUtils {
   }
 
   /// Парсинг локального GeoJSON файла.
-  /// Поддерживает форматы: Polygon, MultiPolygon, LineString (замыкается в полигон).
+  /// Поддерживает все форматы: Polygon, MultiPolygon, LineString, MultiLineString,
+  /// Feature, FeatureCollection с любыми комбинациями.
   /// Возвращает список полигонов: List< Polygon >, где Polygon = List< Ring >, Ring = List< Point >
   static Future<List<List<List<List<double>>>>> parseHuntingGrounds(File file) async {
     try {
@@ -41,40 +44,34 @@ class GeoUtils {
       final json = jsonDecode(content);
       List<List<List<List<double>>>> allPolygons = [];
 
-      if (json['type'] == 'FeatureCollection' && json['features'] is List) {
-        for (var feature in json['features']) {
-          final geometry = feature['geometry'];
-          if (geometry == null) continue;
+      if (json == null) {
+        print('GeoUtils: JSON пустой');
+        return [];
+      }
 
-          final type = geometry['type'] as String;
-          final coordinates = geometry['coordinates'];
-
-          if (type == 'Polygon') {
-            // Polygon: [[[lon, lat], ...], [[lon, lat], ...]]
-            allPolygons.add(_convertCoordinates(coordinates));
-          } else if (type == 'MultiPolygon') {
-            // MultiPolygon: [[[[lon, lat], ...]], [[[lon, lat], ...]]]
-            for (var polygon in coordinates) {
-              allPolygons.add(_convertCoordinates(polygon));
-            }
-          } else if (type == 'LineString') {
-            // LineString: [[lon, lat], [lon, lat], ...] - замыкаем в полигон
-            final ring = _convertRing(coordinates);
-            if (ring.isNotEmpty) {
-              allPolygons.add([ring]);
-            }
-          } else if (type == 'MultiLineString') {
-            // MultiLineString: [[[lon, lat], ...], [[lon, lat], ...]]
-            for (var line in coordinates) {
-              final ring = _convertRing(line);
-              if (ring.isNotEmpty) {
-                allPolygons.add([ring]);
-              }
+      final type = json['type'];
+      
+      if (type == 'FeatureCollection') {
+        final features = json['features'];
+        if (features is List) {
+          for (var feature in features) {
+            if (feature is Map && feature['geometry'] != null) {
+              final polygons = _parseGeometry(feature['geometry']);
+              allPolygons.addAll(polygons);
             }
           }
         }
+      } else if (type == 'Feature') {
+        if (json['geometry'] != null) {
+          final polygons = _parseGeometry(json['geometry']);
+          allPolygons.addAll(polygons);
+        }
+      } else if (type == 'Polygon' || type == 'MultiPolygon' || 
+                 type == 'LineString' || type == 'MultiLineString') {
+        final polygons = _parseGeometry(json);
+        allPolygons.addAll(polygons);
       }
-      
+
       print('GeoUtils: найдено ${allPolygons.length} полигонов');
       return allPolygons;
     } catch (e) {
@@ -83,8 +80,60 @@ class GeoUtils {
     }
   }
 
-  /// Конвертация координат из GeoJSON формата [lon, lat] в [lat, lon]
-  static List<List<List<double>>> _convertCoordinates(dynamic coordinates) {
+  /// Парсинг геометрии любого типа
+  static List<List<List<List<double>>>> _parseGeometry(dynamic geometry) {
+    if (geometry == null || geometry is! Map) return [];
+    
+    final type = geometry['type'] as String?;
+    final coordinates = geometry['coordinates'];
+    
+    if (type == null || coordinates == null) return [];
+
+    switch (type) {
+      case 'Polygon':
+        return [_convertPolygon(coordinates)];
+      
+      case 'MultiPolygon':
+        if (coordinates is List) {
+          return coordinates.map((polygon) => _convertPolygon(polygon)).toList();
+        }
+        return [];
+      
+      case 'LineString':
+        final ring = _convertRing(coordinates);
+        if (ring.length >= 3) {
+          return [[ring]];
+        }
+        return [];
+      
+      case 'MultiLineString':
+        if (coordinates is List) {
+          return coordinates
+              .map((line) => _convertRing(line))
+              .where((ring) => ring.length >= 3)
+              .map((ring) => [ring])
+              .toList();
+        }
+        return [];
+      
+      case 'GeometryCollection':
+        if (coordinates is List) {
+          List<List<List<List<double>>>> result = [];
+          for (var geom in coordinates) {
+            result.addAll(_parseGeometry(geom));
+          }
+          return result;
+        }
+        return [];
+      
+      default:
+        print('GeoUtils: неизвестный тип геометрии $type');
+        return [];
+    }
+  }
+
+  /// Конвертация Polygon из GeoJSON [lon, lat] во внутренний формат [lat, lon]
+  static List<List<List<double>>> _convertPolygon(dynamic coordinates) {
     List<List<List<double>>> rings = [];
     
     if (coordinates is List) {
@@ -105,9 +154,12 @@ class GeoUtils {
     if (ring is List) {
       for (var point in ring) {
         if (point is List && point.length >= 2) {
-          // GeoJSON: [longitude, latitude]
-          // Наш формат: [latitude, longitude]
-          result.add([point[1].toDouble(), point[0].toDouble()]);
+          final lon = point[0];
+          final lat = point[1];
+          
+          if (lon is num && lat is num) {
+            result.add([lat.toDouble(), lon.toDouble()]);
+          }
         }
       }
     }
