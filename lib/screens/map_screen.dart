@@ -520,35 +520,65 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _loadAndDrawHuntingGrounds() async {
+    debugPrint('[DEBUG] _loadAndDrawHuntingGrounds() вызван');
+    
     final prefs = await SharedPreferences.getInstance();
     final List<String> regionIds = ['76_yar', '50_mo']; 
     
     for (final id in regionIds) {
       final path = prefs.getString('hunting_area_path_$id');
+      debugPrint('[DEBUG] Проверяем регион $id, путь: $path');
+      
       if (path != null) {
         final file = File(path);
-        if (await file.exists()) {
+        final exists = await file.exists();
+        debugPrint('[DEBUG] Файл существует: $exists');
+        
+        if (exists) {
           final polygons = await GeoUtils.parseHuntingGrounds(file);
+          debugPrint('[DEBUG] Загружено полигонов: ${polygons.length}');
           _huntingPolygons.addAll(polygons);
         }
       }
     }
 
+    debugPrint('[DEBUG] Всего полигонов: ${_huntingPolygons.length}');
+    debugPrint('[DEBUG] _mapCtrl != null: ${_mapCtrl != null}');
+    debugPrint('[DEBUG] _huntingLayerVisible: $_huntingLayerVisible');
+
     if (_huntingPolygons.isNotEmpty && _mapCtrl != null && _huntingLayerVisible) {
       await _drawHuntingLayer();
-    } else if (mounted) {
-      // ДИАГНОСТИКА: Сообщаем, что полигоны не найдены
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Охотугодья не найдены. Скачайте регион в настройках.'), backgroundColor: Colors.orange),
-      );
+    } else {
+      debugPrint('[DEBUG] Условия не выполнены, слой не рисуем');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Охотугодья: полигонов=${_huntingPolygons.length}, карта=${_mapCtrl != null}'),
+            backgroundColor: Colors.orange,
+            duration: const Duration(seconds: 4),
+          ),
+        );
+      }
     }
+  }
+
+  // НОВАЯ МЕТОДИКА: Ручная перезагрузка слоя для тестирования
+  Future<void> _reloadHuntingLayer() async {
+    debugPrint('[DEBUG] Ручная перезагрузка слоя охотугодий');
+    _huntingPolygons.clear();
+    await _loadAndDrawHuntingGrounds();
   }
 
   Future<void> _drawHuntingLayer() async {
     final ctrl = _mapCtrl;
-    if (ctrl == null || _huntingPolygons.isEmpty) return;
+    if (ctrl == null || _huntingPolygons.isEmpty) {
+      debugPrint('[DEBUG] _drawHuntingLayer: ctrl=$ctrl, polygons=${_huntingPolygons.length}');
+      return;
+    }
 
     try {
+      debugPrint('[DEBUG] Начинаем отрисовку ${_huntingPolygons.length} полигонов');
+      
       final features = _huntingPolygons.map((polygon) {
         return {
           'type': 'Feature',
@@ -569,27 +599,36 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       try { await ctrl.removeSource('hunting_grounds_source'); } catch (_) {}
 
       await ctrl.addGeoJsonSource('hunting_grounds_source', geoJson);
+      debugPrint('[DEBUG] GeoJSON source добавлен');
+      
       await ctrl.addFillLayer(
         'hunting_grounds_source',
         'hunting_grounds_fill',
         FillLayerProperties(
-          fillColor: Colors.red.withOpacity(0.3), // Сделал чуть ярче для теста
-          fillOutlineColor: Colors.red.withOpacity(0.8),
+          fillColor: '#FF000080', // Ярко-красный полупрозрачный
+          fillOutlineColor: '#FF0000FF', // Ярко-красная граница
         ),
-        belowLayerId: 'user_location_layer', // Принудительно под маркером, но над картой
       );
+      debugPrint('[DEBUG] Fill layer добавлен');
 
-      // ДИАГНОСТИКА: Сообщаем об успехе
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Слой охотугодий добавлен! Полигонов: ${_huntingPolygons.length}'), backgroundColor: Colors.green),
+          SnackBar(
+            content: Text('✅ Слой добавлен! Полигонов: ${_huntingPolygons.length}'),
+            backgroundColor: Colors.green,
+            duration: const Duration(seconds: 4),
+          ),
         );
       }
     } catch (e) {
-      debugPrint('Ошибка отрисовки слоя охотугодий: $e');
+      debugPrint('[DEBUG] Ошибка отрисовки: $e');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Ошибка отрисовки: $e'), backgroundColor: Colors.red),
+          SnackBar(
+            content: Text('❌ Ошибка: $e'),
+            backgroundColor: Colors.red,
+            duration: const Duration(seconds: 4),
+          ),
         );
       }
     }
@@ -1441,6 +1480,12 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
             icon: Icon(Icons.warning_rounded, color: _mySosActive ? Colors.red : Colors.white),
             tooltip: _mySosActive ? 'Отменить SOS' : 'Подать сигнал SOS',
             onPressed: _toggleMySos,
+          ),
+          // НОВАЯ КНОПКА: Ручная перезагрузка слоя охотугодий
+          IconButton(
+            icon: const Icon(Icons.refresh, color: Colors.green),
+            tooltip: 'Перезагрузить охотугодья',
+            onPressed: _reloadHuntingLayer,
           ),
           TextButton.icon(
             onPressed: _isSwitchingStyle ? null : _cycleStyle,
