@@ -12,45 +12,16 @@ class HuntingAreasScreen extends StatefulWidget {
 }
 
 class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
+  // ⬇⬇⬇ ЗАМЕНИТЕ ОДНУ СТРОКУ на базовый URL из адресной строки работающей политики
+  static const String baseUrl =
+      'https://officier1973-hub.github.io/GeoHunt/hunting-areas';
+
   final Dio _dio = Dio();
   List<Map<String, dynamic>> _regions = [];
   bool _isLoading = true;
   String? _downloadingRegionId;
   double _downloadProgress = 0.0;
-  List<String> _debugMessages = [];
-
-  void _addDebug(String msg) {
-    _debugMessages.add(msg);
-    debugPrint('[HUNTING] $msg');
-  }
-
-  void _showDebugDialog() {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Debug Log'),
-        content: SingleChildScrollView(
-          child: Text(
-            _debugMessages.isEmpty ? 'Нет сообщений' : _debugMessages.join('\n'),
-            style: const TextStyle(fontSize: 11, fontFamily: 'monospace'),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () {
-              setState(() => _debugMessages.clear());
-              Navigator.of(ctx).pop();
-            },
-            child: const Text('Очистить'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Закрыть'),
-          ),
-        ],
-      ),
-    );
-  }
+  String _lastError = '';
 
   @override
   void initState() {
@@ -61,18 +32,23 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
   Future<void> _loadCatalog() async {
     setState(() => _isLoading = true);
     try {
-      final response = await _dio.get(
-        'https://your-github-username.github.io/GeoHunt/hunting-areas/index.json',
-      );
+      final response = await _dio.get('$baseUrl/index.json');
       setState(() {
         _regions = List<Map<String, dynamic>>.from(response.data);
         _isLoading = false;
       });
     } catch (e) {
-      setState(() => _isLoading = false);
+      setState(() {
+        _isLoading = false;
+        _lastError = e.toString();
+      });
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Ошибка загрузки каталога. Проверьте интернет.')),
+          SnackBar(
+            content: Text('Каталог не загружен. Проверьте URL.\n$baseUrl/index.json'),
+            backgroundColor: Colors.red,
+            duration: const Duration(seconds: 6),
+          ),
         );
       }
     }
@@ -93,61 +69,38 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
       _downloadProgress = 0.0;
     });
 
-    _debugMessages.clear();
-    _addDebug('Начало загрузки: $id');
-
     try {
       final path = await _getLocalPath();
       final savePath = '$path/$fileName';
-      
-      _addDebug('Путь сохранения: $savePath');
 
       await _dio.download(
-        'https://your-github-username.github.io/GeoHunt/hunting-areas/$fileName',
+        '$baseUrl/$fileName',
         savePath,
         onReceiveProgress: (received, total) {
-          if (total != -1) {
-            setState(() => _downloadProgress = received / total);
-          }
+          if (total != -1) setState(() => _downloadProgress = received / total);
         },
       );
 
-      _addDebug('Файл скачан, размер: ${File(savePath).lengthSync()} байт');
-
-      // Проверяем, что файл существует
       final file = File(savePath);
       if (!await file.exists()) {
-        _addDebug('ОШИБКА: файл не существует после скачивания!');
-        setState(() => _downloadingRegionId = null);
-        return;
+        throw 'Файл не создан после скачивания';
       }
 
-      // Сохраняем путь в SharedPreferences
       final prefs = await SharedPreferences.getInstance();
-      final key = 'hunting_area_path_$id';
-      _addDebug('Сохраняем ключ: $key');
-      _addDebug('Значение: $savePath');
-      
-      final saved = await prefs.setString(key, savePath);
-      _addDebug('Сохранено успешно: $saved');
-
-      // Проверяем, что путь действительно сохранился
-      final checkPath = prefs.getString(key);
-      _addDebug('Проверка чтения: $checkPath');
+      await prefs.setString('hunting_area_path_$id', savePath);
 
       setState(() => _downloadingRegionId = null);
-      
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Регион успешно загружен для офлайн-использования')),
+          SnackBar(content: Text('Загружено (${file.lengthSync()} байт). Вернитесь на карту и нажмите 🔄')),
         );
-        _showDebugDialog();
       }
     } catch (e) {
-      _addDebug('ОШИБКА загрузки: $e');
       setState(() => _downloadingRegionId = null);
       if (mounted) {
-        _showDebugDialog();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Ошибка: $e'), backgroundColor: Colors.red),
+        );
       }
     }
   }
@@ -156,14 +109,12 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
     try {
       final path = await _getLocalPath();
       final file = File('$path/$fileName');
-      if (await file.exists()) {
-        await file.delete();
-      }
+      if (await file.exists()) await file.delete();
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove('hunting_area_path_$id');
       setState(() {});
     } catch (e) {
-      print('Ошибка удаления: $e');
+      debugPrint('Ошибка удаления: $e');
     }
   }
 
@@ -179,75 +130,77 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
         title: const Text('Границы охотугодий'),
         actions: [
           IconButton(
-            icon: const Icon(Icons.bug_report),
-            onPressed: _showDebugDialog,
+            icon: const Icon(Icons.refresh),
+            tooltip: 'Обновить каталог',
+            onPressed: _loadCatalog,
           ),
         ],
       ),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
-          : ListView.builder(
-              itemCount: _regions.length,
-              itemBuilder: (context, index) {
-                final region = _regions[index];
-                final id = region['id'] as String;
-                final name = region['name'] as String;
-                final fileName = region['file'] as String;
-                final size = region['size_mb'] as double;
+          : _regions.isEmpty
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Text(
+                      'Каталог пуст или не загружен.\nURL: $baseUrl/index.json',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Colors.white70),
+                    ),
+                  ),
+                )
+              : ListView.builder(
+                  itemCount: _regions.length,
+                  itemBuilder: (context, index) {
+                    final region = _regions[index];
+                    final id = region['id'] as String;
+                    final name = region['name'] as String;
+                    final fileName = region['file'] as String;
+                    final size = (region['size_mb'] as num).toDouble();
 
-                return FutureBuilder<bool>(
-                  future: _isDownloaded(id, fileName),
-                  builder: (context, snapshot) {
-                    final isDownloaded = snapshot.data ?? false;
-                    final isDownloading = _downloadingRegionId == id;
+                    return FutureBuilder<bool>(
+                      future: _isDownloaded(id, fileName),
+                      builder: (context, snapshot) {
+                        final isDownloaded = snapshot.data ?? false;
+                        final isDownloading = _downloadingRegionId == id;
 
-                    return Card(
-                      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                      child: Padding(
-                        padding: const EdgeInsets.all(12.0),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(name, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-                            const SizedBox(height: 4),
-                            Text('Размер: ~${size.toStringAsFixed(1)} МБ (сжато)', style: TextStyle(color: Colors.grey[600])),
-                            const SizedBox(height: 12),
-                            if (isDownloading) ...[
-                              LinearProgressIndicator(value: _downloadProgress),
-                              const SizedBox(height: 8),
-                              Text('Загрузка: ${(_downloadProgress * 100).toInt()}%'),
-                            ] else if (isDownloaded) ...[
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.end,
-                                children: [
+                        return Card(
+                          margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                          child: Padding(
+                            padding: const EdgeInsets.all(12.0),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(name, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                                const SizedBox(height: 4),
+                                Text('Размер: ~${size.toStringAsFixed(1)} МБ', style: TextStyle(color: Colors.grey[600])),
+                                const SizedBox(height: 12),
+                                if (isDownloading) ...[
+                                  LinearProgressIndicator(value: _downloadProgress),
+                                  const SizedBox(height: 8),
+                                  Text('Загрузка: ${(_downloadProgress * 100).toInt()}%'),
+                                ] else if (isDownloaded) ...[
                                   ElevatedButton.icon(
                                     icon: const Icon(Icons.delete_outline, color: Colors.red),
-                                    label: const Text('Удалить', style: TextStyle(color: Colors.red)),
+                                    label: const Text('Удалить'),
                                     style: ElevatedButton.styleFrom(backgroundColor: Colors.grey[200]),
                                     onPressed: () => _deleteRegion(id, fileName),
                                   ),
-                                ],
-                              ),
-                            ] else ...[
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.end,
-                                children: [
+                                ] else ...[
                                   ElevatedButton.icon(
                                     icon: const Icon(Icons.download),
                                     label: const Text('Скачать для офлайн'),
                                     onPressed: () => _downloadRegion(id, fileName, size),
                                   ),
                                 ],
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
                     );
                   },
-                );
-              },
-            ),
+                ),
     );
   }
 }
