@@ -12,15 +12,18 @@ class HuntingAreasScreen extends StatefulWidget {
 }
 
 class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
-  // ⬇ ЗАМЕНИТЕ на базовый URL вашего GitHub Pages + /hunting-areas
+  // Базовый URL каталога охотугодий на GitHub Pages
   static const String baseUrl =
-      'https://ВАШ_ЛОГИН.github.io/ТОЧНОЕ_ИМЯ/hunting-areas';
+      'https://officier1973-hub.github.io/GeoHunt/hunting-areas';
 
   final Dio _dio = Dio();
   List<Map<String, dynamic>> _regions = [];
   bool _isLoading = true;
   String? _downloadingRegionId;
   double _downloadProgress = 0.0;
+
+  // Состояние чекбоксов: включён ли регион для отображения на карте
+  final Map<String, bool> _enabledRegions = {};
 
   @override
   void initState() {
@@ -32,17 +35,27 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
     setState(() => _isLoading = true);
     try {
       final response = await _dio.get('$baseUrl/index.json');
+      final regions = List<Map<String, dynamic>>.from(response.data);
+      
+      // Загружаем состояние чекбоксов из SharedPreferences
+      final prefs = await SharedPreferences.getInstance();
+      for (final region in regions) {
+        final id = region['id'] as String;
+        _enabledRegions[id] = prefs.getBool('hunting_area_enabled_$id') ?? false;
+      }
+
       setState(() {
-        _regions = List<Map<String, dynamic>>.from(response.data);
+        _regions = regions;
         _isLoading = false;
       });
     } catch (e) {
       setState(() => _isLoading = false);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Каталог не загружен. Проверьте интернет и URL.'),
+          SnackBar(
+            content: Text('Каталог не загружен.\nURL: $baseUrl/index.json'),
             backgroundColor: Colors.red,
+            duration: const Duration(seconds: 6),
           ),
         );
       }
@@ -58,7 +71,12 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
     return huntingDir.path;
   }
 
-  Future<void> _downloadRegion(String id, String fileName, double sizeMb) async {
+  Future<bool> _isDownloaded(String fileName) async {
+    final path = await _getLocalPath();
+    return File('$path/$fileName').exists();
+  }
+
+  Future<void> _downloadRegion(String id, String fileName) async {
     setState(() {
       _downloadingRegionId = id;
       _downloadProgress = 0.0;
@@ -80,7 +98,7 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
       setState(() => _downloadingRegionId = null);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Регион загружен. Включите слой в меню карты ⋮')),
+          const SnackBar(content: Text('Регион загружен')),
         );
       }
     } catch (e) {
@@ -100,22 +118,57 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
       if (await file.exists()) await file.delete();
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove('hunting_area_path_$id');
+      // Если регион был включён, выключаем
+      if (_enabledRegions[id] == true) {
+        await _toggleRegion(id, false);
+      }
       setState(() {});
     } catch (e) {
       debugPrint('Ошибка удаления: $e');
     }
   }
 
-  Future<bool> _isDownloaded(String id, String fileName) async {
-    final path = await _getLocalPath();
-    return File('$path/$fileName').exists();
+  // Переключение чекбокса "показывать на карте"
+  Future<void> _toggleRegion(String id, bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    
+    // Если включаем — проверяем, что файл скачан
+    if (value) {
+      final region = _regions.firstWhere((r) => r['id'] == id, orElse: () => {});
+      final fileName = region['file'] as String?;
+      if (fileName != null && !await _isDownloaded(fileName)) {
+        // Файл не скачан — предлагаем скачать
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Сначала скачайте регион'),
+              backgroundColor: Colors.orange,
+            ),
+          );
+        }
+        return;
+      }
+    }
+    
+    _enabledRegions[id] = value;
+    await prefs.setBool('hunting_area_enabled_$id', value);
+    setState(() {});
+    
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(value ? 'Слой включён. Вернитесь на карту.' : 'Слой выключен'),
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Границы охотугодий'),
+        title: const Text('Карты охотугодий'),
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh),
@@ -127,11 +180,14 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
           : _regions.isEmpty
-              ? const Center(
-                  child: Text(
-                    'Каталог пуст.\nДобавьте регионы в docs/hunting-areas/',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: Colors.white70),
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Text(
+                      'Каталог пуст.\nURL: $baseUrl/index.json\n\nПроверьте, что файл index.json лежит в папке docs/hunting-areas/ репозитория.',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Colors.white70),
+                    ),
                   ),
                 )
               : ListView.builder(
@@ -142,12 +198,13 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
                     final name = region['name'] as String;
                     final fileName = region['file'] as String;
                     final size = (region['size_mb'] as num).toDouble();
+                    final isEnabled = _enabledRegions[id] ?? false;
+                    final isDownloading = _downloadingRegionId == id;
 
                     return FutureBuilder<bool>(
-                      future: _isDownloaded(id, fileName),
+                      future: _isDownloaded(fileName),
                       builder: (context, snapshot) {
                         final isDownloaded = snapshot.data ?? false;
-                        final isDownloading = _downloadingRegionId == id;
 
                         return Card(
                           margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -156,26 +213,73 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(name, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-                                const SizedBox(height: 4),
-                                Text('Размер: ~${size.toStringAsFixed(1)} МБ', style: TextStyle(color: Colors.grey[600])),
-                                const SizedBox(height: 12),
+                                // Название и размер
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            name,
+                                            style: const TextStyle(
+                                              fontSize: 16,
+                                              fontWeight: FontWeight.bold,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            '~${size.toStringAsFixed(1)} МБ',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              color: Colors.grey[600],
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    // Чекбокс включения слоя
+                                    Checkbox(
+                                      value: isEnabled,
+                                      activeColor: Colors.green,
+                                      onChanged: (value) {
+                                        if (value != null) {
+                                          _toggleRegion(id, value);
+                                        }
+                                      },
+                                    ),
+                                  ],
+                                ),
+                                const Divider(height: 1),
+                                const SizedBox(height: 8),
+                                // Кнопки действий
                                 if (isDownloading) ...[
                                   LinearProgressIndicator(value: _downloadProgress),
                                   const SizedBox(height: 8),
-                                  Text('Загрузка: ${(_downloadProgress * 100).toInt()}%'),
+                                  Center(
+                                    child: Text('Загрузка: ${(_downloadProgress * 100).toInt()}%'),
+                                  ),
                                 ] else if (isDownloaded) ...[
-                                  ElevatedButton.icon(
-                                    icon: const Icon(Icons.delete_outline, color: Colors.red),
-                                    label: const Text('Удалить'),
-                                    style: ElevatedButton.styleFrom(backgroundColor: Colors.grey[200]),
-                                    onPressed: () => _deleteRegion(id, fileName),
+                                  Row(
+                                    mainAxisAlignment: MainAxisAlignment.end,
+                                    children: [
+                                      TextButton.icon(
+                                        icon: const Icon(Icons.delete_outline, color: Colors.red),
+                                        label: const Text('Удалить', style: TextStyle(color: Colors.red)),
+                                        onPressed: () => _deleteRegion(id, fileName),
+                                      ),
+                                    ],
                                   ),
                                 ] else ...[
-                                  ElevatedButton.icon(
-                                    icon: const Icon(Icons.download),
-                                    label: const Text('Скачать для офлайн'),
-                                    onPressed: () => _downloadRegion(id, fileName, size),
+                                  Row(
+                                    mainAxisAlignment: MainAxisAlignment.end,
+                                    children: [
+                                      ElevatedButton.icon(
+                                        icon: const Icon(Icons.download),
+                                        label: const Text('Загрузить'),
+                                        onPressed: () => _downloadRegion(id, fileName),
+                                      ),
+                                    ],
                                   ),
                                 ],
                               ],
