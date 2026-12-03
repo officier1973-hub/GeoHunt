@@ -20,7 +20,7 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
   bool _isLoading = true;
   String? _downloadingRegionId;
   double _downloadProgress = 0.0;
-  String? _activeRegionId; // ID активного региона (только один)
+  String? _activeRegionId;
 
   @override
   void initState() {
@@ -34,7 +34,6 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
       final response = await _dio.get('$baseUrl/index.json');
       final regions = List<Map<String, dynamic>>.from(response.data);
       
-      // Загружаем активный регион
       final prefs = await SharedPreferences.getInstance();
       _activeRegionId = prefs.getString('hunting_area_active_region');
 
@@ -70,6 +69,15 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
     return File('$path/$fileName').exists();
   }
 
+  Future<int> _getFileSize(String fileName) async {
+    final path = await _getLocalPath();
+    final file = File('$path/$fileName');
+    if (await file.exists()) {
+      return await file.length();
+    }
+    return 0;
+  }
+
   Future<void> _downloadRegion(String id, String fileName) async {
     setState(() {
       _downloadingRegionId = id;
@@ -87,6 +95,23 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
       );
       final file = File(savePath);
       if (!await file.exists()) throw 'Файл не создан';
+      
+      final fileSize = await file.length();
+      final fileSizeMB = fileSize / (1024 * 1024);
+      
+      // Предупреждение если файл больше 10 МБ
+      if (fileSizeMB > 10) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Файл большой (${fileSizeMB.toStringAsFixed(1)} МБ). Рекомендуется упростить через mapshaper.org'),
+              backgroundColor: Colors.orange,
+              duration: const Duration(seconds: 4),
+            ),
+          );
+        }
+      }
+      
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('hunting_area_path_$id', savePath);
       setState(() => _downloadingRegionId = null);
@@ -112,7 +137,6 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
       if (await file.exists()) await file.delete();
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove('hunting_area_path_$id');
-      // Если удалили активный регион — сбрасываем
       if (_activeRegionId == id) {
         await prefs.remove('hunting_area_active_region');
         setState(() => _activeRegionId = null);
@@ -123,8 +147,8 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
     }
   }
 
-  // Выбор региона (только один активный)
-  Future<void> _selectRegion(String id) async {
+  // Переключение чекбокса с ограничением в один регион
+  Future<void> _toggleRegion(String id) async {
     final prefs = await SharedPreferences.getInstance();
     
     // Проверяем, что файл скачан
@@ -152,7 +176,7 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
         );
       }
     } else {
-      // Включаем новый
+      // Включаем новый (автоматически отключает предыдущий)
       await prefs.setString('hunting_area_active_region', id);
       setState(() => _activeRegionId = id);
       if (mounted) {
@@ -212,7 +236,7 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                // Название и радио-кнопка
+                                // Название и чекбокс
                                 Row(
                                   children: [
                                     Expanded(
@@ -238,15 +262,12 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
                                         ],
                                       ),
                                     ),
-                                    // Радио-кнопка включения слоя
-                                    Radio<String>(
-                                      value: id,
-                                      groupValue: _activeRegionId,
+                                    // Чекбокс с ограничением в один регион
+                                    Checkbox(
+                                      value: isActive,
                                       activeColor: Colors.green,
                                       onChanged: (value) {
-                                        if (value != null) {
-                                          _selectRegion(value);
-                                        }
+                                        _toggleRegion(id);
                                       },
                                     ),
                                   ],
