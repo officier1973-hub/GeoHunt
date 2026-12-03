@@ -3,7 +3,7 @@ import 'dart:io';
 
 class GeoUtils {
   /// Проверка, находится ли точка (lat, lon) внутри полигона.
-  /// polygon: список колец (rings), где каждое кольцо - это список точек [lon, lat].
+  /// polygon: список колец (rings), где каждое кольцо - это список точек [lat, lon].
   static bool isPointInPolygon(double lat, double lon, List<List<List<double>>> polygon) {
     for (var ring in polygon) {
       if (_isPointInRing(lat, lon, ring)) {
@@ -18,7 +18,7 @@ class GeoUtils {
     bool oddNodes = false;
 
     for (i = 0; i < ring.length; i++) {
-      double latI = ring[i][0]; // В GeoJSON порядок: [longitude, latitude]
+      double latI = ring[i][0];
       double lonI = ring[i][1];
       double latJ = ring[j][0];
       double lonJ = ring[j][1];
@@ -33,6 +33,7 @@ class GeoUtils {
   }
 
   /// Парсинг локального GeoJSON файла.
+  /// Поддерживает форматы: Polygon, MultiPolygon, LineString (замыкается в полигон).
   /// Возвращает список полигонов: List< Polygon >, где Polygon = List< Ring >, Ring = List< Point >
   static Future<List<List<List<List<double>>>>> parseHuntingGrounds(File file) async {
     try {
@@ -45,19 +46,72 @@ class GeoUtils {
           final geometry = feature['geometry'];
           if (geometry == null) continue;
 
-          if (geometry['type'] == 'Polygon') {
-            allPolygons.add(geometry['coordinates']);
-          } else if (geometry['type'] == 'MultiPolygon') {
-            for (var polygon in geometry['coordinates']) {
-              allPolygons.add(polygon);
+          final type = geometry['type'] as String;
+          final coordinates = geometry['coordinates'];
+
+          if (type == 'Polygon') {
+            // Polygon: [[[lon, lat], ...], [[lon, lat], ...]]
+            allPolygons.add(_convertCoordinates(coordinates));
+          } else if (type == 'MultiPolygon') {
+            // MultiPolygon: [[[[lon, lat], ...]], [[[lon, lat], ...]]]
+            for (var polygon in coordinates) {
+              allPolygons.add(_convertCoordinates(polygon));
+            }
+          } else if (type == 'LineString') {
+            // LineString: [[lon, lat], [lon, lat], ...] - замыкаем в полигон
+            final ring = _convertRing(coordinates);
+            if (ring.isNotEmpty) {
+              allPolygons.add([ring]);
+            }
+          } else if (type == 'MultiLineString') {
+            // MultiLineString: [[[lon, lat], ...], [[lon, lat], ...]]
+            for (var line in coordinates) {
+              final ring = _convertRing(line);
+              if (ring.isNotEmpty) {
+                allPolygons.add([ring]);
+              }
             }
           }
         }
       }
+      
+      print('GeoUtils: найдено ${allPolygons.length} полигонов');
       return allPolygons;
     } catch (e) {
       print('Ошибка парсинга GeoJSON охотугодий: $e');
       return [];
     }
+  }
+
+  /// Конвертация координат из GeoJSON формата [lon, lat] в [lat, lon]
+  static List<List<List<double>>> _convertCoordinates(dynamic coordinates) {
+    List<List<List<double>>> rings = [];
+    
+    if (coordinates is List) {
+      for (var ring in coordinates) {
+        if (ring is List) {
+          rings.add(_convertRing(ring));
+        }
+      }
+    }
+    
+    return rings;
+  }
+
+  /// Конвертация одного кольца из [[lon, lat], ...] в [[lat, lon], ...]
+  static List<List<double>> _convertRing(dynamic ring) {
+    List<List<double>> result = [];
+    
+    if (ring is List) {
+      for (var point in ring) {
+        if (point is List && point.length >= 2) {
+          // GeoJSON: [longitude, latitude]
+          // Наш формат: [latitude, longitude]
+          result.add([point[1].toDouble(), point[0].toDouble()]);
+        }
+      }
+    }
+    
+    return result;
   }
 }
