@@ -159,7 +159,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           'Источники карт:\n'
           '• Улицы и подписи: OpenFreeMap (© OpenStreetMap contributors)\n'
           '• Спутниковые снимки: Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics\n\n'
-          'Данные о границах охотугодий предоставлены на основе открытых геопорталов Россельхознадзора и носят справочный характер.',
+          'Границы охотугодий носят справочный характер и основаны на открытых геоданных (ФГБУ «Центрохотконтроль» / OpenStreetMap). Не являются официальным документом для определения права охоты.',
           style: TextStyle(fontSize: 13.5, height: 1.4),
         ),
         actions: [
