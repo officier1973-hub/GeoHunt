@@ -95,7 +95,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   final AudioPlayer _audioPlayer = AudioPlayer();
   final AudioPlayer _borderAlertPlayer = AudioPlayer();
 
-  // ИСПРАВЛЕНО: Тип теперь точно соответствует списку полигонов из GeoUtils
   List<List<List<List<double>>>> _huntingPolygons = [];
   bool _isInsideHuntingGround = false;
   bool _huntingLayerVisible = true;
@@ -537,6 +536,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
     if (_huntingPolygons.isNotEmpty && _mapCtrl != null && _huntingLayerVisible) {
       await _drawHuntingLayer();
+    } else if (mounted) {
+      // ДИАГНОСТИКА: Сообщаем, что полигоны не найдены
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Охотугодья не найдены. Скачайте регион в настройках.'), backgroundColor: Colors.orange),
+      );
     }
   }
 
@@ -569,13 +573,25 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         'hunting_grounds_source',
         'hunting_grounds_fill',
         FillLayerProperties(
-          fillColor: Colors.red.withOpacity(0.15),
-          fillOutlineColor: Colors.red.withOpacity(0.7),
+          fillColor: Colors.red.withOpacity(0.3), // Сделал чуть ярче для теста
+          fillOutlineColor: Colors.red.withOpacity(0.8),
         ),
-        belowLayerId: _userLayerReady ? 'user_location_layer' : null,
+        belowLayerId: 'user_location_layer', // Принудительно под маркером, но над картой
       );
+
+      // ДИАГНОСТИКА: Сообщаем об успехе
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Слой охотугодий добавлен! Полигонов: ${_huntingPolygons.length}'), backgroundColor: Colors.green),
+        );
+      }
     } catch (e) {
       debugPrint('Ошибка отрисовки слоя охотугодий: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Ошибка отрисовки: $e'), backgroundColor: Colors.red),
+        );
+      }
     }
   }
 
@@ -584,7 +600,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
     bool currentlyInside = false;
     for (var polygon in _huntingPolygons) {
-      // ИСПРАВЛЕНО: теперь типы совпадают идеально
       if (GeoUtils.isPointInPolygon(lat, lon, polygon)) {
         currentlyInside = true;
         break;
