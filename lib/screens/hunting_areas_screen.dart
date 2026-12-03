@@ -12,16 +12,15 @@ class HuntingAreasScreen extends StatefulWidget {
 }
 
 class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
-  // ⬇⬇⬇ ЗАМЕНИТЕ ОДНУ СТРОКУ на базовый URL из адресной строки работающей политики
+  // ⬇ ЗАМЕНИТЕ на базовый URL вашего GitHub Pages + /hunting-areas
   static const String baseUrl =
-      'https://officier1973-hub.github.io/GeoHunt/hunting-areas';
+      'https://ВАШ_ЛОГИН.github.io/ТОЧНОЕ_ИМЯ/hunting-areas';
 
   final Dio _dio = Dio();
   List<Map<String, dynamic>> _regions = [];
   bool _isLoading = true;
   String? _downloadingRegionId;
   double _downloadProgress = 0.0;
-  String _lastError = '';
 
   @override
   void initState() {
@@ -38,16 +37,12 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
         _isLoading = false;
       });
     } catch (e) {
-      setState(() {
-        _isLoading = false;
-        _lastError = e.toString();
-      });
+      setState(() => _isLoading = false);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Каталог не загружен. Проверьте URL.\n$baseUrl/index.json'),
+          const SnackBar(
+            content: Text('Каталог не загружен. Проверьте интернет и URL.'),
             backgroundColor: Colors.red,
-            duration: const Duration(seconds: 6),
           ),
         );
       }
@@ -68,11 +63,9 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
       _downloadingRegionId = id;
       _downloadProgress = 0.0;
     });
-
     try {
       final path = await _getLocalPath();
       final savePath = '$path/$fileName';
-
       await _dio.download(
         '$baseUrl/$fileName',
         savePath,
@@ -80,26 +73,21 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
           if (total != -1) setState(() => _downloadProgress = received / total);
         },
       );
-
       final file = File(savePath);
-      if (!await file.exists()) {
-        throw 'Файл не создан после скачивания';
-      }
-
+      if (!await file.exists()) throw 'Файл не создан';
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('hunting_area_path_$id', savePath);
-
       setState(() => _downloadingRegionId = null);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Загружено (${file.lengthSync()} байт). Вернитесь на карту и нажмите 🔄')),
+          const SnackBar(content: Text('Регион загружен. Включите слой в меню карты ⋮')),
         );
       }
     } catch (e) {
       setState(() => _downloadingRegionId = null);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Ошибка: $e'), backgroundColor: Colors.red),
+          SnackBar(content: Text('Ошибка загрузки: $e'), backgroundColor: Colors.red),
         );
       }
     }
@@ -139,14 +127,11 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())
           : _regions.isEmpty
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Text(
-                      'Каталог пуст или не загружен.\nURL: $baseUrl/index.json',
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(color: Colors.white70),
-                    ),
+              ? const Center(
+                  child: Text(
+                    'Каталог пуст.\nДобавьте регионы в docs/hunting-areas/',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.white70),
                   ),
                 )
               : ListView.builder(
