@@ -99,8 +99,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   // Охотугодья
   List<List<List<List<double>>>> _huntingPolygons = [];
   bool _isInsideHuntingGround = false;
-  bool _borderStateInitialized = false; // молча запоминаем состояние при старте
-  bool _huntingLayerVisible = true;
+  bool _borderStateInitialized = false;
   bool _huntingLayerAdded = false;
 
   static const String _satelliteTileUrl =
@@ -110,7 +109,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
   final List<String> _styleNames = ['Улицы', 'Спутник', 'Гибрид'];
 
-  // [lat, lon] -> [lon, lat] для MapLibre/GeoJSON
   List<List<List<List<double>>>> _convertToGeoJsonFormat(
       List<List<List<List<double>>>> polygons) {
     return polygons.map((polygon) {
@@ -452,20 +450,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     await _syncMyLocationLayers(updateRings: true);
   }
 
-  // Переключение видимости слоя охотугодий (чекбокс в меню)
-  Future<void> _toggleHuntingLayer(bool value) async {
-    setState(() => _huntingLayerVisible = value);
-    final ctrl = _mapCtrl;
-    if (ctrl == null) return;
-    if (value) {
-      await _drawHuntingLayer();
-    } else {
-      try { await ctrl.removeLayer('hunting_grounds_fill'); } catch (_) {}
-      try { await ctrl.removeSource('hunting_grounds_source'); } catch (_) {}
-      _huntingLayerAdded = false;
-    }
-  }
-
   Future<void> _exportGroupEvents() async {
     if (_events.isEmpty) {
       _toast('Событий в группе пока нет');
@@ -518,21 +502,24 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       await _updateEventsLayer();
       await _syncMyLocationLayers(updateRings: true, updateTrack: true);
 
-      if (_huntingPolygons.isNotEmpty && _huntingLayerVisible) {
-        await _drawHuntingLayer();
-      }
+      // Перезагружаем охотугодья после смены стиля
+      await _loadAndDrawHuntingGrounds();
     } catch (e) {
       debugPrint('Error updating style layers: $e');
     }
   }
 
+  // Загрузка всех включенных регионов и отрисовка слоя
   Future<void> _loadAndDrawHuntingGrounds() async {
     final prefs = await SharedPreferences.getInstance();
     final List<String> regionIds = ['76_yar', '50_mo'];
     _huntingPolygons.clear();
-    _borderStateInitialized = false; // после загрузки — молча инициализируем состояние
+    _borderStateInitialized = false;
 
     for (final id in regionIds) {
+      final isEnabled = prefs.getBool('hunting_area_enabled_$id') ?? false;
+      if (!isEnabled) continue;
+
       final path = prefs.getString('hunting_area_path_$id');
       if (path != null) {
         final file = File(path);
@@ -543,7 +530,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       }
     }
 
-    if (_huntingPolygons.isNotEmpty && _mapCtrl != null && _huntingLayerVisible) {
+    if (_huntingPolygons.isNotEmpty && _mapCtrl != null) {
       await _drawHuntingLayer();
     }
   }
@@ -576,8 +563,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         'hunting_grounds_source',
         'hunting_grounds_fill',
         FillLayerProperties(
-          fillColor: '#FF000033',          // ~20% — прозрачно, спутник просвечивает
-          fillOutlineColor: '#FF0000C0',   // контур заметный, но не глушит
+          fillColor: '#FF000033',
+          fillOutlineColor: '#FF0000C0',
           fillAntialias: true,
         ),
       );
@@ -596,7 +583,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         break;
       }
     }
-    // При первой позиции молча запоминаем состояние — без ложной сирены
     if (!_borderStateInitialized) {
       _borderStateInitialized = true;
       _isInsideHuntingGround = currentlyInside;
@@ -1383,12 +1369,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
               } else if (value == 'rings') {
                 _toggleDistanceRings(!AppSettings.showDistanceRings);
               } else if (value == 'hunting') {
-                _toggleHuntingLayer(!_huntingLayerVisible);
-              } else if (value == 'hunting_load') {
                 Navigator.push(
                   context,
                   MaterialPageRoute(builder: (_) => const HuntingAreasScreen()),
                 ).then((_) async {
+                  // После возврата из экрана охотугодий перезагружаем слои
                   await _loadAndDrawHuntingGrounds();
                 });
               } else if (value == 'settings') {
@@ -1418,21 +1403,12 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                   trailing: Icon(AppSettings.showDistanceRings ? Icons.check_box : Icons.check_box_outline_blank, color: AppSettings.showDistanceRings ? Colors.lightBlueAccent : Colors.white54, size: 20),
                 ),
               ),
-              PopupMenuItem<String>(
+              const PopupMenuItem<String>(
                 value: 'hunting',
                 child: ListTile(
                   contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.terrain, color: _huntingLayerVisible ? Colors.greenAccent : Colors.white70),
-                  title: const Text('Границы охотугодий'),
-                  trailing: Icon(_huntingLayerVisible ? Icons.check_box : Icons.check_box_outline_blank, color: _huntingLayerVisible ? Colors.greenAccent : Colors.white54, size: 20),
-                ),
-              ),
-              const PopupMenuItem<String>(
-                value: 'hunting_load',
-                child: ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.download),
-                  title: Text('Загрузить охотугодья'),
+                  leading: Icon(Icons.map),
+                  title: Text('Карты охотугодий'),
                 ),
               ),
               PopupMenuItem<String>(
