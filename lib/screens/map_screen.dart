@@ -98,7 +98,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   List<List<List<List<double>>>> _huntingPolygons = [];
   bool _isInsideHuntingGround = false;
   bool _huntingLayerVisible = true;
-  bool _huntingLayerAdded = false; // Флаг: добавлен ли слой на карту
+  bool _huntingLayerAdded = false;
 
   List<String> _debugMessages = [];
 
@@ -140,6 +140,18 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         ],
       ),
     );
+  }
+
+  // Конвертация [lat, lon] -> [lon, lat] для MapLibre/GeoJSON
+  List<List<List<List<double>>>> _convertToGeoJsonFormat(List<List<List<List<double>>>> polygons) {
+    return polygons.map((polygon) {
+      return polygon.map((ring) {
+        return ring.map((point) {
+          // point = [lat, lon] -> [lon, lat]
+          return [point[1], point[0]];
+        }).toList();
+      }).toList();
+    }).toList();
   }
 
   String _roleLabel(String? role) {
@@ -526,7 +538,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       try { await ctrl.removeLayer('roads_casing_layer'); } catch (_) {}
       try { await ctrl.removeLayer('labels_layer'); } catch (_) {}
       
-      // Удаляем слой охотугодий при смене стиля
       try { await ctrl.removeLayer('hunting_grounds_fill'); } catch (_) {}
       try { await ctrl.removeSource('hunting_grounds_source'); } catch (_) {}
       _huntingLayerAdded = false;
@@ -550,7 +561,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       await _updateEventsLayer();
       await _syncMyLocationLayers(updateRings: true, updateTrack: true);
       
-      // Перерисовываем охотугодья после смены стиля
       if (_huntingPolygons.isNotEmpty && _huntingLayerVisible) {
         await _drawHuntingLayer();
       }
@@ -618,32 +628,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     try {
       _addDebug('Рисуем ${_huntingPolygons.length} полигонов');
       
-      // Если слой уже добавлен, просто обновляем данные
-      if (_huntingLayerAdded) {
-        _addDebug('Слой уже добавлен, обновляем данные');
-        final features = _huntingPolygons.map((polygon) {
-          return {
-            'type': 'Feature',
-            'geometry': {
-              'type': 'Polygon',
-              'coordinates': polygon,
-            },
-            'properties': {'name': 'Охотугодье'}
-          };
-        }).toList();
-
-        final geoJson = {
-          'type': 'FeatureCollection',
-          'features': features,
-        };
-
-        await ctrl.setGeoJsonSource('hunting_grounds_source', geoJson);
-        _addDebug('✅ Данные обновлены');
-        return;
-      }
-
-      // Первый раз добавляем слой
-      final features = _huntingPolygons.map((polygon) {
+      // Конвертируем [lat, lon] -> [lon, lat] для MapLibre
+      final geoJsonPolygons = _convertToGeoJsonFormat(_huntingPolygons);
+      
+      final features = geoJsonPolygons.map((polygon) {
         return {
           'type': 'Feature',
           'geometry': {
@@ -659,11 +647,16 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         'features': features,
       };
 
-      // Гарантированно удаляем старые слои перед добавлением
+      if (_huntingLayerAdded) {
+        _addDebug('Слой уже добавлен, обновляем данные');
+        await ctrl.setGeoJsonSource('hunting_grounds_source', geoJson);
+        _addDebug('✅ Данные обновлены');
+        return;
+      }
+
       try { await ctrl.removeLayer('hunting_grounds_fill'); } catch (_) {}
       try { await ctrl.removeSource('hunting_grounds_source'); } catch (_) {}
       
-      // Небольшая задержка для стабильности
       await Future.delayed(const Duration(milliseconds: 100));
 
       await ctrl.addGeoJsonSource('hunting_grounds_source', geoJson);
@@ -1246,7 +1239,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     _myLayersPendingUpdateRings = false;
     _myLayersPendingUpdateTrack = false;
     _lastBearingUpdate = null;
-    _huntingLayerAdded = false; // Сбрасываем флаг при загрузке стиля
+    _huntingLayerAdded = false;
 
     try {
       final arrowBytes = await rootBundle.load('assets/icons/arrow.png');
