@@ -12,7 +12,6 @@ class HuntingAreasScreen extends StatefulWidget {
 }
 
 class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
-  // Базовый URL каталога охотугодий на GitHub Pages
   static const String baseUrl =
       'https://officier1973-hub.github.io/GeoHunt/hunting-areas';
 
@@ -21,9 +20,7 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
   bool _isLoading = true;
   String? _downloadingRegionId;
   double _downloadProgress = 0.0;
-
-  // Состояние чекбоксов: включён ли регион для отображения на карте
-  final Map<String, bool> _enabledRegions = {};
+  String? _activeRegionId; // ID активного региона (только один)
 
   @override
   void initState() {
@@ -37,12 +34,9 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
       final response = await _dio.get('$baseUrl/index.json');
       final regions = List<Map<String, dynamic>>.from(response.data);
       
-      // Загружаем состояние чекбоксов из SharedPreferences
+      // Загружаем активный регион
       final prefs = await SharedPreferences.getInstance();
-      for (final region in regions) {
-        final id = region['id'] as String;
-        _enabledRegions[id] = prefs.getBool('hunting_area_enabled_$id') ?? false;
-      }
+      _activeRegionId = prefs.getString('hunting_area_active_region');
 
       setState(() {
         _regions = regions;
@@ -118,9 +112,10 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
       if (await file.exists()) await file.delete();
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove('hunting_area_path_$id');
-      // Если регион был включён, выключаем
-      if (_enabledRegions[id] == true) {
-        await _toggleRegion(id, false);
+      // Если удалили активный регион — сбрасываем
+      if (_activeRegionId == id) {
+        await prefs.remove('hunting_area_active_region');
+        setState(() => _activeRegionId = null);
       }
       setState(() {});
     } catch (e) {
@@ -128,39 +123,43 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
     }
   }
 
-  // Переключение чекбокса "показывать на карте"
-  Future<void> _toggleRegion(String id, bool value) async {
+  // Выбор региона (только один активный)
+  Future<void> _selectRegion(String id) async {
     final prefs = await SharedPreferences.getInstance();
     
-    // Если включаем — проверяем, что файл скачан
-    if (value) {
-      final region = _regions.firstWhere((r) => r['id'] == id, orElse: () => {});
-      final fileName = region['file'] as String?;
-      if (fileName != null && !await _isDownloaded(fileName)) {
-        // Файл не скачан — предлагаем скачать
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Сначала скачайте регион'),
-              backgroundColor: Colors.orange,
-            ),
-          );
-        }
-        return;
+    // Проверяем, что файл скачан
+    final region = _regions.firstWhere((r) => r['id'] == id, orElse: () => {});
+    final fileName = region['file'] as String?;
+    if (fileName != null && !await _isDownloaded(fileName)) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Сначала скачайте регион'),
+            backgroundColor: Colors.orange,
+          ),
+        );
       }
+      return;
     }
-    
-    _enabledRegions[id] = value;
-    await prefs.setBool('hunting_area_enabled_$id', value);
-    setState(() {});
-    
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(value ? 'Слой включён. Вернитесь на карту.' : 'Слой выключен'),
-          duration: const Duration(seconds: 2),
-        ),
-      );
+
+    // Если уже активен — выключаем
+    if (_activeRegionId == id) {
+      await prefs.remove('hunting_area_active_region');
+      setState(() => _activeRegionId = null);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Слой выключен'), duration: Duration(seconds: 2)),
+        );
+      }
+    } else {
+      // Включаем новый
+      await prefs.setString('hunting_area_active_region', id);
+      setState(() => _activeRegionId = id);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Слой включён. Вернитесь на карту.'), duration: Duration(seconds: 2)),
+        );
+      }
     }
   }
 
@@ -198,7 +197,7 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
                     final name = region['name'] as String;
                     final fileName = region['file'] as String;
                     final size = (region['size_mb'] as num).toDouble();
-                    final isEnabled = _enabledRegions[id] ?? false;
+                    final isActive = _activeRegionId == id;
                     final isDownloading = _downloadingRegionId == id;
 
                     return FutureBuilder<bool>(
@@ -213,7 +212,7 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                // Название и размер
+                                // Название и радио-кнопка
                                 Row(
                                   children: [
                                     Expanded(
@@ -222,9 +221,10 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
                                         children: [
                                           Text(
                                             name,
-                                            style: const TextStyle(
+                                            style: TextStyle(
                                               fontSize: 16,
                                               fontWeight: FontWeight.bold,
+                                              color: isActive ? Colors.greenAccent : null,
                                             ),
                                           ),
                                           const SizedBox(height: 4),
@@ -238,13 +238,14 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
                                         ],
                                       ),
                                     ),
-                                    // Чекбокс включения слоя
-                                    Checkbox(
-                                      value: isEnabled,
+                                    // Радио-кнопка включения слоя
+                                    Radio<String>(
+                                      value: id,
+                                      groupValue: _activeRegionId,
                                       activeColor: Colors.green,
                                       onChanged: (value) {
                                         if (value != null) {
-                                          _toggleRegion(id, value);
+                                          _selectRegion(value);
                                         }
                                       },
                                     ),
