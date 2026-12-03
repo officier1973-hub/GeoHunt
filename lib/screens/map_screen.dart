@@ -98,8 +98,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   List<List<List<List<double>>>> _huntingPolygons = [];
   bool _isInsideHuntingGround = false;
   bool _huntingLayerVisible = true;
+  bool _huntingLayerAdded = false; // Флаг: добавлен ли слой на карту
 
-  // Список для сбора debug-сообщений
   List<String> _debugMessages = [];
 
   static const String _satelliteTileUrl =
@@ -109,13 +109,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
   final List<String> _styleNames = ['Улицы', 'Спутник', 'Гибрид'];
 
-  // Метод для добавления debug-сообщения
   void _addDebug(String msg) {
     _debugMessages.add(msg);
     debugPrint('[DEBUG] $msg');
   }
 
-  // Метод для показа всех debug-сообщений в диалоге
   void _showDebugDialog() {
     showDialog(
       context: context,
@@ -527,8 +525,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       try { await ctrl.removeLayer('roads_layer'); } catch (_) {}
       try { await ctrl.removeLayer('roads_casing_layer'); } catch (_) {}
       try { await ctrl.removeLayer('labels_layer'); } catch (_) {}
+      
+      // Удаляем слой охотугодий при смене стиля
       try { await ctrl.removeLayer('hunting_grounds_fill'); } catch (_) {}
       try { await ctrl.removeSource('hunting_grounds_source'); } catch (_) {}
+      _huntingLayerAdded = false;
 
       if (_currentStyleIndex > 0) {
         await ctrl.addSource('satellite_source', RasterSourceProperties(tiles: [_satelliteTileUrl], tileSize: 256, minzoom: 0, maxzoom: 17, attribution: 'Tiles &copy; Esri &mdash; Source: Esri, Maxar, Earthstar Geographics'));
@@ -549,6 +550,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       await _updateEventsLayer();
       await _syncMyLocationLayers(updateRings: true, updateTrack: true);
       
+      // Перерисовываем охотугодья после смены стиля
       if (_huntingPolygons.isNotEmpty && _huntingLayerVisible) {
         await _drawHuntingLayer();
       }
@@ -577,7 +579,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           try {
             final content = await file.readAsString();
             _addDebug('Размер: ${content.length} символов');
-            _addDebug('Начало: ${content.substring(0, content.length > 100 ? 100 : content.length)}');
             
             final polygons = await GeoUtils.parseHuntingGrounds(file);
             _addDebug('Полигонов: ${polygons.length}');
@@ -602,6 +603,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   Future<void> _reloadHuntingLayer() async {
     _debugMessages.clear();
     _huntingPolygons.clear();
+    _huntingLayerAdded = false;
     await _loadAndDrawHuntingGrounds();
     _showDebugDialog();
   }
@@ -616,6 +618,31 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     try {
       _addDebug('Рисуем ${_huntingPolygons.length} полигонов');
       
+      // Если слой уже добавлен, просто обновляем данные
+      if (_huntingLayerAdded) {
+        _addDebug('Слой уже добавлен, обновляем данные');
+        final features = _huntingPolygons.map((polygon) {
+          return {
+            'type': 'Feature',
+            'geometry': {
+              'type': 'Polygon',
+              'coordinates': polygon,
+            },
+            'properties': {'name': 'Охотугодье'}
+          };
+        }).toList();
+
+        final geoJson = {
+          'type': 'FeatureCollection',
+          'features': features,
+        };
+
+        await ctrl.setGeoJsonSource('hunting_grounds_source', geoJson);
+        _addDebug('✅ Данные обновлены');
+        return;
+      }
+
+      // Первый раз добавляем слой
       final features = _huntingPolygons.map((polygon) {
         return {
           'type': 'Feature',
@@ -632,8 +659,12 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         'features': features,
       };
 
+      // Гарантированно удаляем старые слои перед добавлением
       try { await ctrl.removeLayer('hunting_grounds_fill'); } catch (_) {}
       try { await ctrl.removeSource('hunting_grounds_source'); } catch (_) {}
+      
+      // Небольшая задержка для стабильности
+      await Future.delayed(const Duration(milliseconds: 100));
 
       await ctrl.addGeoJsonSource('hunting_grounds_source', geoJson);
       _addDebug('Source добавлен');
@@ -646,7 +677,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           fillOutlineColor: '#FF0000FF',
         ),
       );
-      _addDebug('✅ Слой добавлен успешно!');
+      _addDebug('✅ Fill layer добавлен');
+      
+      _huntingLayerAdded = true;
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -1213,6 +1246,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     _myLayersPendingUpdateRings = false;
     _myLayersPendingUpdateTrack = false;
     _lastBearingUpdate = null;
+    _huntingLayerAdded = false; // Сбрасываем флаг при загрузке стиля
 
     try {
       final arrowBytes = await rootBundle.load('assets/icons/arrow.png');
@@ -1520,7 +1554,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           ),
           IconButton(
             icon: const Icon(Icons.refresh, color: Colors.green),
-            tooltip: 'Debug: перезагрузить охотугодья',
+            tooltip: 'Перезагрузить охотугодья',
             onPressed: _reloadHuntingLayer,
           ),
           IconButton(
