@@ -99,12 +99,50 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   bool _isInsideHuntingGround = false;
   bool _huntingLayerVisible = true;
 
+  // Список для сбора debug-сообщений
+  List<String> _debugMessages = [];
+
   static const String _satelliteTileUrl =
       'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
   static const String _baseStyleUrl =
       'https://tiles.openfreemap.org/styles/positron';
 
   final List<String> _styleNames = ['Улицы', 'Спутник', 'Гибрид'];
+
+  // Метод для добавления debug-сообщения
+  void _addDebug(String msg) {
+    _debugMessages.add(msg);
+    debugPrint('[DEBUG] $msg');
+  }
+
+  // Метод для показа всех debug-сообщений в диалоге
+  void _showDebugDialog() {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Debug Log'),
+        content: SingleChildScrollView(
+          child: Text(
+            _debugMessages.isEmpty ? 'Нет сообщений' : _debugMessages.join('\n'),
+            style: const TextStyle(fontSize: 11, fontFamily: 'monospace'),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              setState(() => _debugMessages.clear());
+              Navigator.of(ctx).pop();
+            },
+            child: const Text('Очистить'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Закрыть'),
+          ),
+        ],
+      ),
+    );
+  }
 
   String _roleLabel(String? role) {
     switch (role) {
@@ -233,7 +271,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       try {
         await FlutterLocalNotificationsPlugin().resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()?.requestNotificationsPermission();
       } catch (e) {
-        debugPrint('Ошибка запроса разрешения на уведомления: $e');
+        _addDebug('Ошибка запроса разрешения на уведомления: $e');
       }
     }
     final service = FlutterBackgroundService();
@@ -442,7 +480,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   Future<void> _toggleOfflineMode(bool value) async {
     setState(() => _isOfflineMode = value);
     if (!kIsWeb && Platform.isAndroid) {
-      try { await setOffline(value); } catch (e) { debugPrint('setOffline error: $e'); }
+      try { await setOffline(value); } catch (e) { _addDebug('setOffline error: $e'); }
     }
     if (!mounted) return;
     if (_isOfflineMode) {
@@ -515,77 +553,68 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         await _drawHuntingLayer();
       }
     } catch (e) {
-      debugPrint('Error updating style layers: $e');
+      _addDebug('Error updating style layers: $e');
     }
   }
 
   Future<void> _loadAndDrawHuntingGrounds() async {
-    debugPrint('[DEBUG] _loadAndDrawHuntingGrounds() вызван');
+    _addDebug('=== НАЧАЛО ЗАГРУЗКИ ===');
     
     final prefs = await SharedPreferences.getInstance();
     final List<String> regionIds = ['76_yar', '50_mo']; 
     
     for (final id in regionIds) {
       final path = prefs.getString('hunting_area_path_$id');
-      debugPrint('[DEBUG] Регион $id, путь из prefs: $path');
+      _addDebug('Регион: $id');
+      _addDebug('Путь: ${path ?? "НЕ НАЙДЕН"}');
       
       if (path != null) {
         final file = File(path);
         final exists = await file.exists();
-        debugPrint('[DEBUG] Файл существует: $exists');
+        _addDebug('Файл существует: $exists');
         
         if (exists) {
           try {
             final content = await file.readAsString();
-            debugPrint('[DEBUG] Размер файла: ${content.length} символов');
-            debugPrint('[DEBUG] Первые 200 символов: ${content.substring(0, content.length > 200 ? 200 : content.length)}');
+            _addDebug('Размер: ${content.length} символов');
+            _addDebug('Начало: ${content.substring(0, content.length > 100 ? 100 : content.length)}');
             
             final polygons = await GeoUtils.parseHuntingGrounds(file);
-            debugPrint('[DEBUG] Загружено полигонов: ${polygons.length}');
+            _addDebug('Полигонов: ${polygons.length}');
             _huntingPolygons.addAll(polygons);
           } catch (e) {
-            debugPrint('[DEBUG] Ошибка чтения файла: $e');
+            _addDebug('ОШИБКА чтения: $e');
           }
-        } else {
-          debugPrint('[DEBUG] Файл НЕ существует по пути: $path');
         }
-      } else {
-        debugPrint('[DEBUG] Путь для региона $id НЕ найден в SharedPreferences');
       }
+      _addDebug('---');
     }
 
-    debugPrint('[DEBUG] ИТОГО полигонов: ${_huntingPolygons.length}');
+    _addDebug('ИТОГО полигонов: ${_huntingPolygons.length}');
+    _addDebug('Карта готова: ${_mapCtrl != null}');
 
     if (_huntingPolygons.isNotEmpty && _mapCtrl != null && _huntingLayerVisible) {
       await _drawHuntingLayer();
-    } else {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Охотугодья: полигонов=${_huntingPolygons.length}, карта=${_mapCtrl != null}'),
-            backgroundColor: Colors.orange,
-            duration: const Duration(seconds: 4),
-          ),
-        );
-      }
     }
+    _addDebug('=== КОНЕЦ ЗАГРУЗКИ ===');
   }
 
   Future<void> _reloadHuntingLayer() async {
-    debugPrint('[DEBUG] Ручная перезагрузка слоя охотугодий');
+    _debugMessages.clear();
     _huntingPolygons.clear();
     await _loadAndDrawHuntingGrounds();
+    _showDebugDialog();
   }
 
   Future<void> _drawHuntingLayer() async {
     final ctrl = _mapCtrl;
     if (ctrl == null || _huntingPolygons.isEmpty) {
-      debugPrint('[DEBUG] _drawHuntingLayer: ctrl=$ctrl, polygons=${_huntingPolygons.length}');
+      _addDebug('Не рисуем: ctrl=$ctrl, polygons=${_huntingPolygons.length}');
       return;
     }
 
     try {
-      debugPrint('[DEBUG] Начинаем отрисовку ${_huntingPolygons.length} полигонов');
+      _addDebug('Рисуем ${_huntingPolygons.length} полигонов');
       
       final features = _huntingPolygons.map((polygon) {
         return {
@@ -607,7 +636,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       try { await ctrl.removeSource('hunting_grounds_source'); } catch (_) {}
 
       await ctrl.addGeoJsonSource('hunting_grounds_source', geoJson);
-      debugPrint('[DEBUG] GeoJSON source добавлен');
+      _addDebug('Source добавлен');
       
       await ctrl.addFillLayer(
         'hunting_grounds_source',
@@ -617,7 +646,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           fillOutlineColor: '#FF0000FF',
         ),
       );
-      debugPrint('[DEBUG] Fill layer добавлен');
+      _addDebug('✅ Слой добавлен успешно!');
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -629,7 +658,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         );
       }
     } catch (e) {
-      debugPrint('[DEBUG] Ошибка отрисовки: $e');
+      _addDebug('❌ Ошибка отрисовки: $e');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -735,7 +764,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
       _trackLayersReady = true;
     } catch (e) {
-      debugPrint('Ошибка обновления слоя активного трека: $e');
+      _addDebug('Ошибка обновления слоя активного трека: $e');
     }
   }
 
@@ -798,7 +827,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
       _ringsLayersReady = true;
     } catch (e) {
-      debugPrint('Ошибка обновления слоя кругов расстояния: $e');
+      _addDebug('Ошибка обновления слоя кругов расстояния: $e');
     }
   }
 
@@ -822,7 +851,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       await ctrl.addSymbolLayer('user_location_source', 'user_location_layer', SymbolLayerProperties(iconImage: 'user_arrow', iconSize: 2.5, iconRotate: ['get', 'bearing'], iconRotationAlignment: 'map', iconAnchor: 'center', iconAllowOverlap: true, iconIgnorePlacement: true));
       _userLayerReady = true;
     } catch (e) {
-      debugPrint('Ошибка обновления слоя пользователя: $e');
+      _addDebug('Ошибка обновления слоя пользователя: $e');
     }
   }
 
@@ -848,7 +877,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       }
       setState(() => _events = rows);
       _updateEventsLayer();
-    }, onError: (e) => debugPrint('Ошибка подписки на события: $e'));
+    }, onError: (e) => _addDebug('Ошибка подписки на события: $e'));
   }
 
   Future<void> _playEventSound(String type) async {
@@ -856,7 +885,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       if (type == 'spotted') await _audioPlayer.play(AssetSource('sounds/sound_spotted.mp3'));
       else if (type == 'wounded') await _audioPlayer.play(AssetSource('sounds/sound_wounded.mp3'));
       else if (type == 'harvested') await _audioPlayer.play(AssetSource('sounds/sound_harvested.mp3'));
-    } catch (e) { debugPrint('Ошибка воспроизведения звука: $e'); }
+    } catch (e) { _addDebug('Ошибка воспроизведения звука: $e'); }
   }
 
   void _startHeartbeat() {
@@ -869,7 +898,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     if (hunterId == null) return;
     try {
       await Supabase.instance.client.from('hunters').update({'updated_at': DateTime.now().toUtc().toIso8601String()}).eq('id', hunterId);
-    } catch (e) { debugPrint('Heartbeat error: $e'); }
+    } catch (e) { _addDebug('Heartbeat error: $e'); }
   }
 
   void _startFreshnessTimer() {
@@ -920,14 +949,14 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       if (!mounted) return;
       setState(() => _otherHunters = others);
       _updateOthersLayer();
-    }, onError: (e) => debugPrint('Ошибка подписки на охотников: $e'));
+    }, onError: (e) => _addDebug('Ошибка подписки на охотников: $e'));
   }
 
   Future<void> _triggerIncomingSos(String name) async {
     try {
       await _sirenPlayer.stop();
       await _sirenPlayer.play(AssetSource('sounds/sos_siren.mp3'));
-    } catch (e) { debugPrint('Ошибка сирены: $e'); }
+    } catch (e) { _addDebug('Ошибка сирены: $e'); }
 
     if (!mounted) return;
     if (_sosDialogOpen) {
@@ -1057,7 +1086,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     FlutterBackgroundService().invoke('stopService');
 
     if (hunterId != null) {
-      try { await Supabase.instance.client.from('hunters').delete().eq('id', hunterId); } catch (e) { debugPrint('Не удалось удалить охотника при выходе: $e'); }
+      try { await Supabase.instance.client.from('hunters').delete().eq('id', hunterId); } catch (e) { _addDebug('Не удалось удалить охотника при выходе: $e'); }
     }
 
     if (!mounted) return;
@@ -1166,7 +1195,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         'updated_at': DateTime.now().toUtc().toIso8601String(),
       }).eq('id', hunterId);
     } catch (e) {
-      debugPrint('Не удалось обновить позицию в БД: $e');
+      _addDebug('Не удалось обновить позицию в БД: $e');
     }
   }
 
@@ -1198,7 +1227,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       final harvestedBytes = await _createMapIcon(icon: Icons.track_changes, backgroundColor: const Color(0xFF388E3C));
       await ctrl.addImage('event_harvested', harvestedBytes);
     } catch (e) {
-      debugPrint('Не удалось загрузить/сгенерировать иконки: $e');
+      _addDebug('Не удалось загрузить/сгенерировать иконки: $e');
     }
 
     await _updateStyleLayers();
@@ -1244,7 +1273,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       await ctrl.addCircleLayer('others_source', 'others_layer', CircleLayerProperties(circleColor: ['to-color', ['get', 'color']], circleRadius: ['get', 'radius'], circleStrokeColor: '#FFFFFF', circleStrokeWidth: ['get', 'strokeWidth']), belowLayerId: _userLayerReady ? 'user_location_layer' : null);
       await ctrl.addSymbolLayer('others_source', 'others_labels_layer', SymbolLayerProperties(textField: ['get', 'label'], textSize: 12, textColor: '#FFFFFF', textHaloColor: '#000000', textHaloWidth: 2, textFont: ['Noto Sans Regular'], textAllowOverlap: false, textOffset: [0, -1.8]), minzoom: _labelsMinZoom, belowLayerId: _userLayerReady ? 'user_location_layer' : null);
     } catch (e) {
-      debugPrint('Ошибка обновления слоя других охотников: $e');
+      _addDebug('Ошибка обновления слоя других охотников: $e');
     }
   }
 
@@ -1287,7 +1316,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       await ctrl.addSymbolLayer('events_source', 'events_icons_layer', SymbolLayerProperties(iconImage: ['get', 'icon'], iconSize: 1.5, iconAllowOverlap: true, iconIgnorePlacement: true), belowLayerId: _userLayerReady ? 'user_location_layer' : null);
       await ctrl.addSymbolLayer('events_source', 'events_labels_layer', SymbolLayerProperties(textField: ['get', 'label'], textSize: 11, textColor: '#FFFFFF', textHaloColor: '#000000', textHaloWidth: 2, textFont: ['Noto Sans Regular'], textAllowOverlap: false, textOffset: [0, 2.0]), minzoom: _labelsMinZoom, belowLayerId: _userLayerReady ? 'user_location_layer' : null);
     } catch (e) {
-      debugPrint('Ошибка обновления слоя событий: $e');
+      _addDebug('Ошибка обновления слоя событий: $e');
     }
   }
 
@@ -1491,8 +1520,13 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           ),
           IconButton(
             icon: const Icon(Icons.refresh, color: Colors.green),
-            tooltip: 'Перезагрузить охотугодья',
+            tooltip: 'Debug: перезагрузить охотугодья',
             onPressed: _reloadHuntingLayer,
+          ),
+          IconButton(
+            icon: const Icon(Icons.bug_report, color: Colors.orange),
+            tooltip: 'Показать debug log',
+            onPressed: _showDebugDialog,
           ),
           TextButton.icon(
             onPressed: _isSwitchingStyle ? null : _cycleStyle,
