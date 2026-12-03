@@ -509,30 +509,53 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     }
   }
 
-  // Загрузка всех включенных регионов и отрисовка слоя
+  // Загрузка активного региона и отрисовка слоя
   Future<void> _loadAndDrawHuntingGrounds() async {
     final prefs = await SharedPreferences.getInstance();
-    final List<String> regionIds = ['76_yar', '50_mo'];
+    final activeRegionId = prefs.getString('hunting_area_active_region');
+    
     _huntingPolygons.clear();
     _borderStateInitialized = false;
 
-    for (final id in regionIds) {
-      final isEnabled = prefs.getBool('hunting_area_enabled_$id') ?? false;
-      if (!isEnabled) continue;
+    if (activeRegionId == null) {
+      // Нет активного региона — удаляем слой
+      await _removeHuntingLayer();
+      return;
+    }
 
-      final path = prefs.getString('hunting_area_path_$id');
-      if (path != null) {
-        final file = File(path);
-        if (await file.exists()) {
-          final polygons = await GeoUtils.parseHuntingGrounds(file);
-          _huntingPolygons.addAll(polygons);
-        }
+    final path = prefs.getString('hunting_area_path_$activeRegionId');
+    if (path != null) {
+      final file = File(path);
+      if (await file.exists()) {
+        final polygons = await GeoUtils.parseHuntingGrounds(file);
+        _huntingPolygons.addAll(polygons);
       }
     }
 
     if (_huntingPolygons.isNotEmpty && _mapCtrl != null) {
       await _drawHuntingLayer();
+    } else {
+      await _removeHuntingLayer();
     }
+  }
+
+  // Удаление слоя охотугодий
+  Future<void> _removeHuntingLayer() async {
+    final ctrl = _mapCtrl;
+    if (ctrl == null) return;
+    try {
+      try { await ctrl.removeLayer('hunting_grounds_fill'); } catch (_) {}
+      try { await ctrl.removeSource('hunting_grounds_source'); } catch (_) {}
+      _huntingLayerAdded = false;
+    } catch (e) {
+      debugPrint('Ошибка удаления слоя охотугодий: $e');
+    }
+  }
+
+  // Принудительная перерисовка слоя (вызывается при возврате из HuntingAreasScreen)
+  Future<void> _refreshHuntingLayer() async {
+    _huntingLayerAdded = false; // Сбрасываем флаг, чтобы слой пересоздался
+    await _loadAndDrawHuntingGrounds();
   }
 
   Future<void> _drawHuntingLayer() async {
@@ -1373,8 +1396,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                   context,
                   MaterialPageRoute(builder: (_) => const HuntingAreasScreen()),
                 ).then((_) async {
-                  // После возврата из экрана охотугодий перезагружаем слои
-                  await _loadAndDrawHuntingGrounds();
+                  // После возврата из экрана охотугодий принудительно перерисовываем слой
+                  await _refreshHuntingLayer();
                 });
               } else if (value == 'settings') {
                 Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen())).then((_) async {
