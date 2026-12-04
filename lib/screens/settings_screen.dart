@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_background_service/flutter_background_service.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../app_session.dart';
 import '../app_settings.dart';
@@ -231,6 +232,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
       FlutterBackgroundService().invoke('stopService');
       await AppSession.clear();
+
+      // Сбрасываем сохранённое состояние пересечения границы охотугодий
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove('hunting_border_region');
+      await prefs.remove('hunting_border_inside');
 
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(

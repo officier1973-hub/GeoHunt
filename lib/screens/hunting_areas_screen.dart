@@ -5,6 +5,8 @@ import 'package:dio/dio.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../utils/geo_utils.dart';
+
 class HuntingAreasScreen extends StatefulWidget {
   const HuntingAreasScreen({Key? key}) : super(key: key);
 
@@ -20,6 +22,7 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
   List<Map<String, dynamic>> _regions = [];
   Map<String, String> _regionStats = {}; // Статистика по каждому региону
   bool _isLoading = true;
+  bool _usingCachedCatalog = false; // каталог из локального кэша
   String? _downloadingRegionId;
   double _downloadProgress = 0.0;
   String? _activeRegionId;
@@ -30,40 +33,74 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
     _loadCatalog();
   }
 
+  static const String _catalogCacheKey = 'hunting_catalog_cache';
+
   Future<void> _loadCatalog() async {
     setState(() => _isLoading = true);
+    final prefs = await SharedPreferences.getInstance();
+    _activeRegionId = prefs.getString('hunting_area_active_region');
     try {
-      final response = await _dio.get('$baseUrl/index.json');
+      final response = await _dio.get(
+        '$baseUrl/index.json',
+        options: Options(
+          sendTimeout: const Duration(seconds: 15),
+          receiveTimeout: const Duration(seconds: 15),
+        ),
+      );
       final regions = List<Map<String, dynamic>>.from(response.data);
-      
-      final prefs = await SharedPreferences.getInstance();
-      _activeRegionId = prefs.getString('hunting_area_active_region');
 
-      // Загружаем статистику по каждому региону
-      _regionStats.clear();
-      for (var region in regions) {
-        final id = region['id'] as String;
-        final fileName = region['file'] as String;
-        final stats = await _analyzeRegionFile(fileName);
-        _regionStats[id] = stats;
-      }
+      // Кэшируем успешный ответ каталога для работы без GitHub Pages
+      await prefs.setString(_catalogCacheKey, jsonEncode(regions));
+      _usingCachedCatalog = false;
 
-      setState(() {
-        _regions = regions;
-        _isLoading = false;
-      });
+      await _applyRegions(regions);
     } catch (e) {
+      // Fallback: показываем последний известный (закэшированный) каталог
+      final cached = prefs.getString(_catalogCacheKey);
+      if (cached != null) {
+        try {
+          final regions = List<Map<String, dynamic>>.from(jsonDecode(cached));
+          _usingCachedCatalog = true;
+          await _applyRegions(regions);
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('GitHub Pages недоступен. Показан сохранённый каталог.'),
+                backgroundColor: Colors.orange,
+                duration: Duration(seconds: 5),
+              ),
+            );
+          }
+          return;
+        } catch (_) {}
+      }
       setState(() => _isLoading = false);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Каталог не загружен.\nURL: $baseUrl/index.json'),
+            content: Text('Каталог не загружен и кэш пуст.\nURL: $baseUrl/index.json'),
             backgroundColor: Colors.red,
             duration: const Duration(seconds: 6),
           ),
         );
       }
     }
+  }
+
+  Future<void> _applyRegions(List<Map<String, dynamic>> regions) async {
+    // Загружаем статистику по каждому региону
+    _regionStats.clear();
+    for (var region in regions) {
+      final id = region['id'] as String;
+      final fileName = region['file'] as String;
+      final stats = await _analyzeRegionFile(fileName);
+      _regionStats[id] = stats;
+    }
+    if (!mounted) return;
+    setState(() {
+      _regions = regions;
+      _isLoading = false;
+    });
   }
 
   // Анализ файла региона
@@ -159,6 +196,15 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
       );
       final file = File(savePath);
       if (!await file.exists()) throw 'Файл не создан';
+
+      // Валидация GeoJSON перед сохранением пути: повреждённый или
+      // невалидный файл не должен попадать в SharedPreferences и на карту.
+      final content = await file.readAsString();
+      final validationError = GeoUtils.validateGeoJsonText(content);
+      if (validationError != null) {
+        try { await file.delete(); } catch (_) {}
+        throw 'Файл не является корректным GeoJSON: $validationError';
+      }
       
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('hunting_area_path_$id', savePath);
@@ -217,6 +263,11 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
       return;
     }
 
+    // Смена региона — сбрасываем сохранённое состояние пересечения границы,
+    // чтобы на новом полигоне первая точка инициализировалась молча.
+    await prefs.remove('hunting_border_region');
+    await prefs.remove('hunting_border_inside');
+
     if (_activeRegionId == id) {
       await prefs.remove('hunting_area_active_region');
       setState(() => _activeRegionId = null);
@@ -262,9 +313,23 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
                     ),
                   ),
                 )
-              : ListView.builder(
-                  itemCount: _regions.length,
-                  itemBuilder: (context, index) {
+              : Column(
+                  children: [
+                    if (_usingCachedCatalog)
+                      Container(
+                        width: double.infinity,
+                        color: Colors.orange.shade700,
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        child: const Text(
+                          'Показан сохранённый каталог — GitHub Pages недоступен',
+                          style: TextStyle(color: Colors.white, fontSize: 12),
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    Expanded(
+                      child: ListView.builder(
+                        itemCount: _regions.length,
+                        itemBuilder: (context, index) {
                     final region = _regions[index];
                     final id = region['id'] as String;
                     final name = region['name'] as String;
@@ -368,7 +433,10 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
                       },
                     );
                   },
+                    ),
+                  ],
                 ),
+              ),
     );
   }
 }

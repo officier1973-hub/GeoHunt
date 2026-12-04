@@ -6,7 +6,7 @@ import 'dart:ui' as ui;
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show rootBundle;
+import 'package:flutter/services.dart' show rootBundle, MethodChannel;
 import 'package:flutter_background_service/flutter_background_service.dart';
 import 'package:flutter_compass/flutter_compass.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -101,6 +101,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   List<List<List<double>>> _huntingLines = []; // Отдельно линии
   bool _isInsideHuntingGround = false;
   bool _borderStateInitialized = false;
+  int _insideStreak = 0;      // серия точек ВОВНУТ полигона (антиложный вход)
+  int _outsideStreak = 0;     // серия точек СНАРУЖИ полигона (антиложный выход)
+  DateTime? _lastBorderAlertAt; // debounce между сиренами
+  static const int _requiredStreak = 3;          // нужно 3 стабильные точки подряд
+  static const Duration _borderAlertDebounce = Duration(seconds: 30);
   bool _huntingLayerAdded = false;
 
   static const String _satelliteTileUrl =
@@ -535,10 +540,22 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     _huntingPolygons.clear();
     _huntingLines.clear();
     _borderStateInitialized = false;
+    _insideStreak = 0;
+    _outsideStreak = 0;
 
     if (activeRegionId == null) {
       await _removeHuntingLayer();
       return;
+    }
+
+    // Восстанавливаем состояние «внутри/снаружи» для этого региона между
+    // перезапусками приложения, чтобы не было ложного перехода снаружи->внутри.
+    final savedRegion = prefs.getString('hunting_border_region');
+    final savedInside = prefs.getBool('hunting_border_inside') ?? false;
+    if (savedRegion == activeRegionId) {
+      _isInsideHuntingGround = savedInside;
+    } else {
+      _isInsideHuntingGround = false;
     }
 
     final path = prefs.getString('hunting_area_path_$activeRegionId');
@@ -673,17 +690,99 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         break;
       }
     }
+
     if (!_borderStateInitialized) {
+      // Молчаливая инициализация на первой точке после загрузки слоя:
+      // сверяемся с сохранённым в SharedPreferences состоянием (пережито
+      // между перезапусками), тревогу при старте НЕ поднимаем.
       _borderStateInitialized = true;
+      _insideStreak = currentlyInside ? 1 : 0;
+      _outsideStreak = currentlyInside ? 0 : 1;
       _isInsideHuntingGround = currentlyInside;
+      _persistBorderState();
       return;
     }
-    if (!_isInsideHuntingGround && currentlyInside) {
-      _isInsideHuntingGround = true;
-      _triggerBorderAlert();
-    } else if (_isInsideHuntingGround && !currentlyInside) {
-      _isInsideHuntingGround = false;
+
+    if (currentlyInside) {
+      _insideStreak += 1;
+      _outsideStreak = 0;
+    } else {
+      _outsideStreak += 1;
+      _insideStreak = 0;
     }
+
+    // Вход в охотугодье: только после 3 последовательных точек внутри.
+    if (!_isInsideHuntingGround && _insideStreak >= _requiredStreak) {
+      _isInsideHuntingGround = true;
+      _persistBorderState();
+      final now = DateTime.now();
+      if (_lastBorderAlertAt == null ||
+          now.difference(_lastBorderAlertAt!) >= _borderAlertDebounce) {
+        _lastBorderAlertAt = now;
+        _triggerBorderAlert();
+      }
+    }
+    // Выход из охотугодья: тоже после 3 последовательных точек снаружи
+    // (защита от одиночных GPS-выбросов за границу). Звук не играется —
+    // состояние фиксируется молча, повторный вход будет подтверждён streak.
+    else if (_isInsideHuntingGround && _outsideStreak >= _requiredStreak) {
+      _isInsideHuntingGround = false;
+      _persistBorderState();
+    }
+  }
+
+  Future<void> _persistBorderState() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final region = prefs.getString('hunting_area_active_region');
+      if (region == null) return;
+      await prefs.setString('hunting_border_region', region);
+      await prefs.setBool('hunting_border_inside', _isInsideHuntingGround);
+    } catch (_) {}
+  }
+
+  Future<void> _openBatterySettings() async {
+    try {
+      const channel = MethodChannel('ru.geohunt.app/battery');
+      await channel.invokeMethod<void>('openBatteryOptimizationSettings');
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Не удалось открыть настройки батареи. Найдите «Коллективная охота» в настройках энергопотребления и выберите «Без ограничений».'),
+          duration: Duration(seconds: 6),
+        ),
+      );
+    }
+  }
+
+  Future<void> _showBatteryHint() async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Стабильность фоновой записи'),
+        content: const Text(
+          'На прошивках Xiaomi/MIUI, Huawei/EMUI и Samsung OneUI система может останавливать фоновый сервис и GPS-запись ради экономии батареи.\n\n'
+          'Рекомендуется:\n'
+          '1. Отключить оптимизацию батареи для этого приложения;\n'
+          '2. Разрешить автостарт (MIUI);\n'
+          '3. Закрепить приложение в списке недавних задач.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Позже'),
+          ),
+          FilledButton(
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              _openBatterySettings();
+            },
+            child: const Text('Открыть настройки'),
+          ),
+        ],
+      ),
+    );
   }
 
   void _triggerBorderAlert() {
@@ -1465,6 +1564,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                 ).then((_) async {
                   await _refreshHuntingLayer();
                 });
+              } else if (value == 'battery_hint') {
+                _showBatteryHint();
               } else if (value == 'settings') {
                 Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen())).then((_) async {
                   await AppSettings.load();
@@ -1509,6 +1610,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                   trailing: Icon(_isOfflineMode ? Icons.check_box : Icons.check_box_outline_blank, color: _isOfflineMode ? Colors.orangeAccent : Colors.white54, size: 20),
                 ),
               ),
+              const PopupMenuItem<String>(value: 'battery_hint', child: ListTile(contentPadding: EdgeInsets.zero, leading: Icon(Icons.battery_saver), title: Text('Энергосбережение Android'))),
               const PopupMenuItem<String>(value: 'settings', child: ListTile(contentPadding: EdgeInsets.zero, leading: Icon(Icons.settings), title: Text('Настройки'))),
               const PopupMenuDivider(),
               const PopupMenuItem<String>(value: 'logout', child: ListTile(contentPadding: EdgeInsets.zero, leading: Icon(Icons.logout, color: Colors.redAccent), title: Text('Выйти из группы', style: TextStyle(color: Colors.redAccent)))),
