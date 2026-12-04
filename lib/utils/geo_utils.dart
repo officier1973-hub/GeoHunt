@@ -5,12 +5,60 @@ class GeoUtils {
   /// Проверка, находится ли точка (lat, lon) внутри полигона.
   /// polygon: список колец (rings), где каждое кольцо - это список точек [lat, lon].
   static bool isPointInPolygon(double lat, double lon, List<List<List<double>>> polygon) {
+    // Быстрая отбраковка по bounding box: если точка вне прямоугольника
+    // полигона — в полигоне её точно нет (O(rings) вместо O(points)).
+    double minLat = double.infinity, maxLat = -double.infinity;
+    double minLon = double.infinity, maxLon = -double.infinity;
+    for (var ring in polygon) {
+      for (var p in ring) {
+        if (p[0] < minLat) minLat = p[0];
+        if (p[0] > maxLat) maxLat = p[0];
+        if (p[1] < minLon) minLon = p[1];
+        if (p[1] > maxLon) maxLon = p[1];
+      }
+    }
+    if (lat < minLat || lat > maxLat || lon < minLon || lon > maxLon) {
+      return false;
+    }
     for (var ring in polygon) {
       if (_isPointInRing(lat, lon, ring)) {
         return true;
       }
     }
     return false;
+  }
+
+  /// Валидация GeoJSON до сохранения: проверяет, что это корректный JSON и
+  /// поддерживаемый тип геометрии с непустым содержимым.
+  /// Возвращает null, если файл валиден, иначе — текст понятной ошибки.
+  static String? validateGeoJsonText(String content) {
+    dynamic json;
+    try {
+      json = jsonDecode(content);
+    } catch (_) {
+      return 'Файл не является корректным JSON (возможно, повреждён при скачивании).';
+    }
+    if (json is! Map) return 'Неожиданная структура файла: ожидался объект GeoJSON.';
+    final type = json['type'];
+    switch (type) {
+      case 'FeatureCollection':
+        final features = json['features'];
+        if (features is! List) return 'FeatureCollection без массива "features".';
+        if (features.isEmpty) return 'Каталог пуст: в файле нет объектов (features).';
+        return null;
+      case 'Feature':
+        if (json['geometry'] == null) return 'Feature без геометрии.';
+        return null;
+      case 'Polygon':
+      case 'MultiPolygon':
+      case 'LineString':
+      case 'MultiLineString':
+        final coords = json['coordinates'];
+        if (coords is! List || coords.isEmpty) return 'Геометрия без координат.';
+        return null;
+      default:
+        return 'Неподдерживаемый тип GeoJSON: $type.';
+    }
   }
 
   static bool _isPointInRing(double lat, double lon, List<List<double>> ring) {
