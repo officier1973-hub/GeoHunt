@@ -13,7 +13,9 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
+        // flutterEngine — nullable (FlutterEngine?), поэтому используем !! с проверкой
+        val engine = flutterEngine ?: return
+        MethodChannel(engine.dartExecutor.binaryMessenger, CHANNEL)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "openBatteryOptimizationSettings" -> {
