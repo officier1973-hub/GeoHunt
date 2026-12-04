@@ -98,6 +98,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
   // Охотугодья
   List<List<List<List<double>>>> _huntingPolygons = [];
+  bool _huntingHasLines = false; // Флаг: есть ли линии вместо полигонов
   bool _isInsideHuntingGround = false;
   bool _borderStateInitialized = false;
   bool _huntingLayerAdded = false;
@@ -481,6 +482,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       try { await ctrl.removeLayer('roads_casing_layer'); } catch (_) {}
       try { await ctrl.removeLayer('labels_layer'); } catch (_) {}
       try { await ctrl.removeLayer('hunting_grounds_fill'); } catch (_) {}
+      try { await ctrl.removeLayer('hunting_grounds_line'); } catch (_) {}
       try { await ctrl.removeSource('hunting_grounds_source'); } catch (_) {}
       _huntingLayerAdded = false;
 
@@ -502,23 +504,21 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       await _updateEventsLayer();
       await _syncMyLocationLayers(updateRings: true, updateTrack: true);
 
-      // Перезагружаем охотугодья после смены стиля
       await _loadAndDrawHuntingGrounds();
     } catch (e) {
       debugPrint('Error updating style layers: $e');
     }
   }
 
-  // Загрузка активного региона и отрисовка слоя
   Future<void> _loadAndDrawHuntingGrounds() async {
     final prefs = await SharedPreferences.getInstance();
     final activeRegionId = prefs.getString('hunting_area_active_region');
     
     _huntingPolygons.clear();
+    _huntingHasLines = false;
     _borderStateInitialized = false;
 
     if (activeRegionId == null) {
-      // Нет активного региона — удаляем слой
       await _removeHuntingLayer();
       return;
     }
@@ -529,6 +529,16 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       if (await file.exists()) {
         final polygons = await GeoUtils.parseHuntingGrounds(file);
         _huntingPolygons.addAll(polygons);
+        
+        // Определяем тип геометрии: если полигоны маленькие (1-2 точки), это линии
+        if (_huntingPolygons.isNotEmpty) {
+          final firstPolygon = _huntingPolygons.first;
+          if (firstPolygon.isNotEmpty) {
+            final firstRing = firstPolygon.first;
+            // Если кольцо содержит много точек, но не замкнуто — это линия
+            _huntingHasLines = firstRing.length < 10;
+          }
+        }
       }
     }
 
@@ -539,12 +549,12 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     }
   }
 
-  // Удаление слоя охотугодий
   Future<void> _removeHuntingLayer() async {
     final ctrl = _mapCtrl;
     if (ctrl == null) return;
     try {
       try { await ctrl.removeLayer('hunting_grounds_fill'); } catch (_) {}
+      try { await ctrl.removeLayer('hunting_grounds_line'); } catch (_) {}
       try { await ctrl.removeSource('hunting_grounds_source'); } catch (_) {}
       _huntingLayerAdded = false;
     } catch (e) {
@@ -552,9 +562,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     }
   }
 
-  // Принудительная перерисовка слоя (вызывается при возврате из HuntingAreasScreen)
   Future<void> _refreshHuntingLayer() async {
-    _huntingLayerAdded = false; // Сбрасываем флаг, чтобы слой пересоздался
+    _huntingLayerAdded = false;
     await _loadAndDrawHuntingGrounds();
   }
 
@@ -563,35 +572,77 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     if (ctrl == null || _huntingPolygons.isEmpty) return;
     try {
       final geoJsonPolygons = _convertToGeoJsonFormat(_huntingPolygons);
-      final features = geoJsonPolygons.map((polygon) {
-        return {
-          'type': 'Feature',
-          'geometry': {'type': 'Polygon', 'coordinates': polygon},
-          'properties': {'name': 'Охотугодье'}
-        };
-      }).toList();
-      final geoJson = {'type': 'FeatureCollection', 'features': features};
+      
+      if (_huntingHasLines) {
+        // Для линий используем LineLayer
+        final features = geoJsonPolygons.map((polygon) {
+          return {
+            'type': 'Feature',
+            'geometry': {
+              'type': 'LineString',
+              'coordinates': polygon.first, // Берем первое кольцо как линию
+            },
+            'properties': {'name': 'Охотугодье'}
+          };
+        }).toList();
+        
+        final geoJson = {'type': 'FeatureCollection', 'features': features};
 
-      if (_huntingLayerAdded) {
-        await ctrl.setGeoJsonSource('hunting_grounds_source', geoJson);
-        return;
+        if (_huntingLayerAdded) {
+          await ctrl.setGeoJsonSource('hunting_grounds_source', geoJson);
+          return;
+        }
+
+        try { await ctrl.removeLayer('hunting_grounds_line'); } catch (_) {}
+        try { await ctrl.removeSource('hunting_grounds_source'); } catch (_) {}
+        await Future.delayed(const Duration(milliseconds: 100));
+
+        await ctrl.addGeoJsonSource('hunting_grounds_source', geoJson);
+        await ctrl.addLineLayer(
+          'hunting_grounds_source',
+          'hunting_grounds_line',
+          LineLayerProperties(
+            lineColor: '#FF0000',
+            lineWidth: 3.0,
+            lineOpacity: 0.8,
+            lineCap: 'round',
+            lineJoin: 'round',
+          ),
+        );
+        _huntingLayerAdded = true;
+      } else {
+        // Для полигонов используем FillLayer
+        final features = geoJsonPolygons.map((polygon) {
+          return {
+            'type': 'Feature',
+            'geometry': {'type': 'Polygon', 'coordinates': polygon},
+            'properties': {'name': 'Охотугодье'}
+          };
+        }).toList();
+        
+        final geoJson = {'type': 'FeatureCollection', 'features': features};
+
+        if (_huntingLayerAdded) {
+          await ctrl.setGeoJsonSource('hunting_grounds_source', geoJson);
+          return;
+        }
+
+        try { await ctrl.removeLayer('hunting_grounds_fill'); } catch (_) {}
+        try { await ctrl.removeSource('hunting_grounds_source'); } catch (_) {}
+        await Future.delayed(const Duration(milliseconds: 100));
+
+        await ctrl.addGeoJsonSource('hunting_grounds_source', geoJson);
+        await ctrl.addFillLayer(
+          'hunting_grounds_source',
+          'hunting_grounds_fill',
+          FillLayerProperties(
+            fillColor: '#FF000033',
+            fillOutlineColor: '#FF0000C0',
+            fillAntialias: true,
+          ),
+        );
+        _huntingLayerAdded = true;
       }
-
-      try { await ctrl.removeLayer('hunting_grounds_fill'); } catch (_) {}
-      try { await ctrl.removeSource('hunting_grounds_source'); } catch (_) {}
-      await Future.delayed(const Duration(milliseconds: 100));
-
-      await ctrl.addGeoJsonSource('hunting_grounds_source', geoJson);
-      await ctrl.addFillLayer(
-        'hunting_grounds_source',
-        'hunting_grounds_fill',
-        FillLayerProperties(
-          fillColor: '#FF000033',
-          fillOutlineColor: '#FF0000C0',
-          fillAntialias: true,
-        ),
-      );
-      _huntingLayerAdded = true;
     } catch (e) {
       debugPrint('Ошибка отрисовки слоя охотугодий: $e');
     }
@@ -1396,7 +1447,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                   context,
                   MaterialPageRoute(builder: (_) => const HuntingAreasScreen()),
                 ).then((_) async {
-                  // После возврата из экрана охотугодий принудительно перерисовываем слой
                   await _refreshHuntingLayer();
                 });
               } else if (value == 'settings') {
