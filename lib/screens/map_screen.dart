@@ -1834,7 +1834,7 @@ class _CompassNeedlePainter extends CustomPainter {
     canvas.drawPath(northPath, borderPaint);
     canvas.drawPath(southPath, borderPaint);
     canvas.drawCircle(Offset(cx, cy), 3.0, Paint()..color = const Color(0xFF263238));
-    canvas.drawCircle(Offset(cx, cy), 3.0, Paint()..color = Colors.white70..style = PaintingStyle.stroke..strokeWidth: 1.0);
+    canvas.drawCircle(Offset(cx, cy), 3.0, Paint()..color = Colors.white70..style = PaintingStyle.stroke..strokeWidth = 1.0);
   }
 
   @override
