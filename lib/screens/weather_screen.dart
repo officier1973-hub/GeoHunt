@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:dio/dio.dart';
-import 'package:intl/intl.dart';
 
 class WeatherScreen extends StatefulWidget {
   final double latitude;
@@ -35,42 +34,32 @@ class _WeatherScreenState extends State<WeatherScreen> {
     });
 
     try {
+      debugPrint('Weather: Загрузка для ${widget.latitude}, ${widget.longitude}');
+      
       final response = await _dio.get(
         'https://api.open-meteo.com/v1/forecast',
         queryParameters: {
           'latitude': widget.latitude,
           'longitude': widget.longitude,
-          'daily': 'temperature_2m_max,temperature_2m_min,precipitation_sum,windspeed_10m_max,winddirection_10m_dominant,sunrise,sunset',
           'current_weather': true,
+          'daily': 'temperature_2m_max,temperature_2m_min,precipitation_sum,windspeed_10m_max,sunrise,sunset',
           'timezone': 'auto',
         },
       );
+
+      debugPrint('Weather: Получен ответ ${response.statusCode}');
+      debugPrint('Weather: Данные: ${response.data}');
 
       setState(() {
         _weatherData = response.data;
         _isLoading = false;
       });
     } catch (e) {
+      debugPrint('Weather: Ошибка $e');
       setState(() {
-        _error = 'Ошибка загрузки погоды: $e';
+        _error = 'Ошибка загрузки: $e';
         _isLoading = false;
       });
-    }
-  }
-
-  String _getWindDirection(double degrees) {
-    const directions = ['С', 'СВ', 'В', 'ЮВ', 'Ю', 'ЮЗ', 'З', 'СЗ'];
-    final index = ((degrees + 22.5) / 45).floor() % 8;
-    return directions[index];
-  }
-
-  String _formatTime(String? isoTime) {
-    if (isoTime == null) return '--:--';
-    try {
-      final dt = DateTime.parse(isoTime);
-      return DateFormat('HH:mm').format(dt.toLocal());
-    } catch (_) {
-      return '--:--';
     }
   }
 
@@ -78,7 +67,7 @@ class _WeatherScreenState extends State<WeatherScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Погода на день охоты'),
+        title: const Text('Погода'),
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh),
@@ -92,170 +81,135 @@ class _WeatherScreenState extends State<WeatherScreen> {
               ? Center(
                   child: Padding(
                     padding: const EdgeInsets.all(24),
-                    child: Text(
-                      _error!,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(color: Colors.redAccent),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const Icon(Icons.error_outline, size: 48, color: Colors.red),
+                        const SizedBox(height: 16),
+                        Text(
+                          _error!,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(color: Colors.red),
+                        ),
+                        const SizedBox(height: 16),
+                        ElevatedButton(
+                          onPressed: _loadWeather,
+                          child: const Text('Повторить'),
+                        ),
+                      ],
                     ),
                   ),
                 )
               : _weatherData == null
                   ? const Center(child: Text('Нет данных'))
-                  : SingleChildScrollView(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          _buildCurrentWeather(),
-                          const SizedBox(height: 24),
-                          _buildDailyForecast(),
-                          const SizedBox(height: 24),
-                          _buildSunTimes(),
-                        ],
-                      ),
+                  : _buildWeatherContent(),
+    );
+  }
+
+  Widget _buildWeatherContent() {
+    final current = _weatherData?['current_weather'];
+    final daily = _weatherData?['daily'];
+
+    if (current == null && daily == null) {
+      return const Center(child: Text('Структура данных неизвестна'));
+    }
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Текущая погода
+          if (current != null) ...[
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Сейчас',
+                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
                     ),
-    );
-  }
-
-  Widget _buildCurrentWeather() {
-    final current = _weatherData!['current_weather'];
-    if (current == null) return const SizedBox.shrink();
-
-    final temp = current['temperature'] as double? ?? 0;
-    final windspeed = current['windspeed'] as double? ?? 0;
-    final winddirection = current['winddirection'] as double? ?? 0;
-
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Сейчас',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                const Icon(Icons.thermostat, size: 32, color: Colors.orange),
-                const SizedBox(width: 12),
-                Text(
-                  '${temp.toStringAsFixed(1)}°C',
-                  style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        const Icon(Icons.thermostat, size: 32, color: Colors.orange),
+                        const SizedBox(width: 12),
+                        Text(
+                          '${current['temperature']}°C',
+                          style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        const Icon(Icons.air, size: 24),
+                        const SizedBox(width: 8),
+                        Text('Ветер: ${current['windspeed']} м/с'),
+                      ],
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                const Icon(Icons.air, size: 24),
-                const SizedBox(width: 8),
-                Text('${windspeed.toStringAsFixed(1)} м/с'),
-                const SizedBox(width: 16),
-                const Icon(Icons.explore, size: 24),
-                const SizedBox(width: 8),
-                Text('${_getWindDirection(winddirection)} ($winddirection°)'),
-              ],
+            const SizedBox(height: 16),
+          ],
+          // Прогноз на день
+          if (daily != null) ...[
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Сегодня',
+                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 12),
+                    _buildDailyRow('Макс. температура', '${daily['temperature_2m_max']?[0] ?? '--'}°C'),
+                    const SizedBox(height: 8),
+                    _buildDailyRow('Мин. температура', '${daily['temperature_2m_min']?[0] ?? '--'}°C'),
+                    const SizedBox(height: 8),
+                    _buildDailyRow('Осадки', '${daily['precipitation_sum']?[0] ?? '--'} мм'),
+                    const SizedBox(height: 8),
+                    _buildDailyRow('Ветер (макс)', '${daily['windspeed_10m_max']?[0] ?? '--'} м/с'),
+                    const SizedBox(height: 8),
+                    _buildDailyRow('Восход', _formatTime(daily['sunrise']?[0])),
+                    const SizedBox(height: 8),
+                    _buildDailyRow('Закат', _formatTime(daily['sunset']?[0])),
+                  ],
+                ),
+              ),
             ),
           ],
-        ),
+        ],
       ),
     );
   }
 
-  Widget _buildDailyForecast() {
-    final daily = _weatherData!['daily'];
-    if (daily == null) return const SizedBox.shrink();
-
-    final maxTemps = List<double>.from(daily['temperature_2m_max'] ?? []);
-    final minTemps = List<double>.from(daily['temperature_2m_min'] ?? []);
-    final precip = List<double>.from(daily['precipitation_sum'] ?? []);
-    final windSpeed = List<double>.from(daily['windspeed_10m_max'] ?? []);
-    final windDir = List<double>.from(daily['winddirection_10m_dominant'] ?? []);
-
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Прогноз на день',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 12),
-            _buildInfoRow(Icons.thermostat, 'Температура', '${minTemps.first.toStringAsFixed(1)}° ... ${maxTemps.first.toStringAsFixed(1)}°C'),
-            const SizedBox(height: 8),
-            _buildInfoRow(Icons.water_drop, 'Осадки', '${precip.first.toStringAsFixed(1)} мм'),
-            const SizedBox(height: 8),
-            _buildInfoRow(Icons.air, 'Ветер', '${windSpeed.first.toStringAsFixed(1)} м/с, ${_getWindDirection(windDir.first)}'),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildSunTimes() {
-    final daily = _weatherData!['daily'];
-    if (daily == null) return const SizedBox.shrink();
-
-    final sunrise = (daily['sunrise'] as List?)?.first as String?;
-    final sunset = (daily['sunset'] as List?)?.first as String?;
-
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Световой день',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                const Icon(Icons.wb_sunny, size: 24, color: Colors.amber),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text('Восход', style: TextStyle(fontSize: 12, color: Colors.grey)),
-                      Text(_formatTime(sunrise), style: const TextStyle(fontSize: 16)),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 24),
-                const Icon(Icons.nightlight_round, size: 24, color: Colors.indigo),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text('Закат', style: TextStyle(fontSize: 12, color: Colors.grey)),
-                      Text(_formatTime(sunset), style: const TextStyle(fontSize: 16)),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildInfoRow(IconData icon, String label, String value) {
+  Widget _buildDailyRow(String label, String value) {
     return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Icon(icon, size: 24),
-        const SizedBox(width: 12),
-        Text(label, style: const TextStyle(fontSize: 14)),
-        const Spacer(),
-        Text(value, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
+        Text(label),
+        Text(
+          value,
+          style: const TextStyle(fontWeight: FontWeight.bold),
+        ),
       ],
     );
+  }
+
+  String _formatTime(String? isoTime) {
+    if (isoTime == null) return '--:--';
+    try {
+      final dt = DateTime.parse(isoTime).toLocal();
+      return '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+    } catch (_) {
+      return '--:--';
+    }
   }
 }
