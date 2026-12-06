@@ -38,6 +38,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   StreamSubscription<CompassEvent>? _compassSub;
 
   StreamSubscription<List<Map<String, dynamic>>>? _huntersSub;
+  StreamSubscription<List<Map<String, dynamic>>>? _zagronSub;
   List<Map<String, dynamic>> _otherHunters = [];
 
   bool _mySosActive = false;
@@ -115,7 +116,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   LatLng? _parkingLocation;
   bool _parkingLayerAdded = false;
 
-  // Загон (полигон)
+  // Загон (полигон) — теперь хранится в Supabase, привязан к группе
   List<LatLng> _zagronPoints = [];
   bool _isDrawingZagron = false;
   bool _zagronLayerAdded = false;
@@ -238,7 +239,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _initTrackingService();
     _loadParkingLocation();
-    _loadZagron();
     _audioPlayer.setAudioContext(AudioContext(
       android: AudioContextAndroid(isSpeakerphoneOn: true, stayAwake: true, contentType: AndroidContentType.sonification, usageType: AndroidUsageType.alarm, audioFocus: AndroidAudioFocus.gainTransient),
     ));
@@ -255,6 +255,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     });
     TrackRecorder.syncPendingTracks();
     _subscribeToGroupHunters();
+    _subscribeToZagron();
     _subscribeToEvents();
     _startHeartbeat();
     _startFreshnessTimer();
@@ -285,45 +286,150 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     await _removeParkingLayer();
   }
 
+  // Загон теперь загружается из Supabase по group_id
   Future<void> _loadZagron() async {
-    final prefs = await SharedPreferences.getInstance();
-    final zagronJson = prefs.getString('zagron_polygon');
-    if (zagronJson != null) {
-      try {
-        final List<dynamic> points = jsonDecode(zagronJson);
+    final groupId = AppSession.groupId;
+    if (groupId == null) return;
+
+    try {
+      final response = await Supabase.instance.client
+          .from('groups')
+          .select('zagron_polygon')
+          .eq('id', groupId)
+          .single();
+
+      final zagronJson = response['zagron_polygon'];
+      if (zagronJson != null && zagronJson is List && zagronJson.isNotEmpty) {
+        final points = (zagronJson as List)
+            .map((p) => LatLng((p['lat'] as num).toDouble(), (p['lng'] as num).toDouble()))
+            .toList();
         setState(() {
-          _zagronPoints = points.map((p) => LatLng(p['lat'] as double, p['lng'] as double)).toList();
+          _zagronPoints = points;
+          _zagronStateInitialized = false;
         });
         await _drawZagronLayer();
-      } catch (e) {
-        debugPrint('Ошибка загрузки загона: $e');
+        debugPrint('Загон загружен из БД: ${points.length} точек');
+      } else {
+        setState(() {
+          _zagronPoints.clear();
+          _zagronStateInitialized = false;
+        });
+        await _removeZagronLayer();
       }
+    } catch (e) {
+      debugPrint('Ошибка загрузки загона: $e');
     }
   }
 
-  Future<void> _saveZagron() async {
-    final prefs = await SharedPreferences.getInstance();
-    final pointsJson = _zagronPoints.map((p) => {'lat': p.latitude, 'lng': p.longitude}).toList();
-    await prefs.setString('zagron_polygon', jsonEncode(pointsJson));
+  // Подписка на изменения загона в реальном времени
+  void _subscribeToZagron() {
+    final groupId = AppSession.groupId;
+    if (groupId == null) return;
+
+    _zagronSub?.cancel();
+    _zagronSub = Supabase.instance.client
+        .from('groups')
+        .stream(primaryKey: ['id'])
+        .eq('id', groupId)
+        .listen((rows) {
+      if (rows.isEmpty) return;
+      final row = rows.first;
+      final zagronJson = row['zagron_polygon'];
+      
+      if (zagronJson != null && zagronJson is List && zagronJson.isNotEmpty) {
+        final points = (zagronJson as List)
+            .map((p) => LatLng((p['lat'] as num).toDouble(), (p['lng'] as num).toDouble()))
+            .toList();
+        
+        // Если точки изменились — перерисовываем
+        if (!_listsEqual(_zagronPoints, points)) {
+          setState(() {
+            _zagronPoints = points;
+            _zagronStateInitialized = false;
+            _zagronLayerAdded = false;
+          });
+          _drawZagronLayer();
+          debugPrint('Загон обновлён через Realtime: ${points.length} точек');
+        }
+      } else {
+        if (_zagronPoints.isNotEmpty) {
+          setState(() {
+            _zagronPoints.clear();
+            _zagronStateInitialized = false;
+          });
+          _removeZagronLayer();
+        }
+      }
+    }, onError: (e) => debugPrint('Ошибка подписки на загон: $e'));
   }
 
+  bool _listsEqual(List<LatLng> a, List<LatLng> b) {
+    if (a.length != b.length) return false;
+    for (int i = 0; i < a.length; i++) {
+      if ((a[i].latitude - b[i].latitude).abs() > 0.000001 ||
+          (a[i].longitude - b[i].longitude).abs() > 0.000001) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // Сохранение загона в Supabase
+  Future<void> _saveZagron() async {
+    final groupId = AppSession.groupId;
+    if (groupId == null) {
+      _toast('Нет активной группы');
+      return;
+    }
+
+    try {
+      final pointsJson = _zagronPoints
+          .map((p) => {'lat': p.latitude, 'lng': p.longitude})
+          .toList();
+      
+      await Supabase.instance.client
+          .from('groups')
+          .update({'zagron_polygon': pointsJson})
+          .eq('id', groupId);
+      
+      debugPrint('Загон сохранён в БД: ${pointsJson.length} точек');
+    } catch (e) {
+      debugPrint('Ошибка сохранения загона: $e');
+      _toast('Ошибка сохранения загона: $e');
+    }
+  }
+
+  // Очистка загона в Supabase
   Future<void> _clearZagron() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove('zagron_polygon');
-    setState(() {
-      _zagronPoints.clear();
-      _isInsideZagron = false;
-      _zagronStateInitialized = false;
-    });
-    await _removeZagronLayer();
+    final groupId = AppSession.groupId;
+    if (groupId == null) return;
+
+    try {
+      await Supabase.instance.client
+          .from('groups')
+          .update({'zagron_polygon': null})
+          .eq('id', groupId);
+      
+      setState(() {
+        _zagronPoints.clear();
+        _isInsideZagron = false;
+        _zagronStateInitialized = false;
+      });
+      await _removeZagronLayer();
+      debugPrint('Загон удалён из БД');
+    } catch (e) {
+      debugPrint('Ошибка удаления загона: $e');
+    }
   }
 
   void _startDrawingZagron() {
     setState(() {
       _isDrawingZagron = true;
       _zagronPoints.clear();
+      _zagronLayerAdded = false;
     });
-    _toast('Режим рисования: тапайте по карте для добавления точек. Минимум 3 точки.');
+    _removeZagronLayer();
+    _toast('Режим рисования: тапайте по карте. Минимум 3 точки.');
   }
 
   void _finishDrawingZagron() {
@@ -337,7 +443,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     });
     _saveZagron();
     _drawZagronLayer();
-    _toast('Загон сохранён. Предупреждение при выходе активно.');
+    _toast('Загон сохранён. Все участники группы увидят границы.');
   }
 
   void _cancelDrawingZagron() {
@@ -346,6 +452,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       _zagronPoints.clear();
     });
     _removeZagronLayer();
+    _loadZagron(); // Восстанавливаем предыдущий загон из БД
     _toast('Рисование отменено');
   }
 
@@ -391,7 +498,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         ),
       );
 
-      // Добавляем точки вершин
       final pointsGeoJson = {
         'type': 'FeatureCollection',
         'features': coordinates.map((coord) => {
@@ -426,7 +532,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
     try {
       final coordinates = _zagronPoints.map((p) => [p.longitude, p.latitude]).toList();
-      coordinates.add(coordinates.first); // Замыкаем полигон
+      coordinates.add(coordinates.first);
       
       final geoJson = {
         'type': 'Feature',
@@ -614,6 +720,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     _posSub?.cancel();
     _compassSub?.cancel();
     _huntersSub?.cancel();
+    _zagronSub?.cancel();
     _eventsSub?.cancel();
     _heartbeatTimer?.cancel();
     _freshnessTimer?.cancel();
@@ -1033,7 +1140,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   void _checkZagronBorder(double lat, double lon) {
     if (_zagronPoints.length < 3) return;
     
-    // Создаём полигон из точек загона
     final polygon = [_zagronPoints.map((p) => [p.latitude, p.longitude]).toList()];
     
     bool currentlyInside = GeoUtils.isPointInPolygon(lat, lon, polygon);
@@ -1051,7 +1157,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       _zagronOutsideStreak = 0;
     }
 
-    // Предупреждение при выходе (3 последовательных точки снаружи)
     if (_isInsideZagron && _zagronOutsideStreak >= 3) {
       _isInsideZagron = false;
       final now = DateTime.now();
@@ -1505,6 +1610,17 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     final hunterId = AppSession.hunterId;
     await AppSession.clear();
     FlutterBackgroundService().invoke('stopService');
+    
+    // Очищаем локальное состояние загона при выходе
+    setState(() {
+      _zagronPoints.clear();
+      _isInsideZagron = false;
+      _zagronStateInitialized = false;
+      _zagronLayerAdded = false;
+    });
+    _removeZagronLayer();
+    _zagronSub?.cancel();
+    
     if (hunterId != null) {
       try { await Supabase.instance.client.from('hunters').delete().eq('id', hunterId); } catch (e) { debugPrint('Не удалось удалить охотника при выходе: $e'); }
     }
@@ -1641,6 +1757,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     }
     await _updateStyleLayers();
     await _loadAndDrawHuntingGrounds();
+    await _loadZagron(); // Загружаем загон из БД после инициализации карты
     if (_parkingLocation != null) {
       await _drawParkingLayer();
     }
@@ -1928,7 +2045,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                   context: context,
                   builder: (ctx) => AlertDialog(
                     title: const Text('Удалить загон?'),
-                    content: const Text('Границы загона будут удалены.'),
+                    content: const Text('Границы загона будут удалены для всей группы.'),
                     actions: [
                       TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Отмена')),
                       FilledButton(
@@ -2187,7 +2304,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         context: context,
         builder: (ctx) => AlertDialog(
           title: const Text('Загон уже установлен'),
-          content: const Text('Удалить текущий загон и нарисовать новый?'),
+          content: const Text('Удалить текущий загон и нарисовать новый? Изменения увидят все участники группы.'),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(ctx).pop(),
@@ -2212,7 +2329,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           content: const Text(
             'Тапайте по карте, чтобы добавить точки полигона.\n'
             'Минимум 3 точки.\n'
-            'При выходе за границы — предупреждение.',
+            'При выходе за границы — предупреждение.\n'
+            'Загон будет виден всем участникам группы.',
           ),
           actions: [
             TextButton(
