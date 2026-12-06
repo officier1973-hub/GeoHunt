@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -92,10 +93,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   Timer? _heartbeatTimer;
   Timer? _freshnessTimer;
 
-  static const double _labelsMinZoom = 10; // Уменьшено с 12 для лучшей видимости надписей
+  static const double _labelsMinZoom = 10;
 
   final AudioPlayer _audioPlayer = AudioPlayer();
   final AudioPlayer _borderAlertPlayer = AudioPlayer();
+  final AudioPlayer _zagronAlertPlayer = AudioPlayer();
 
   // Охотугодья
   List<List<List<List<double>>>> _huntingPolygons = [];
@@ -112,6 +114,16 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   // Точка входа/парковки
   LatLng? _parkingLocation;
   bool _parkingLayerAdded = false;
+
+  // Загон (полигон)
+  List<LatLng> _zagronPoints = [];
+  bool _isDrawingZagron = false;
+  bool _zagronLayerAdded = false;
+  bool _isInsideZagron = false;
+  bool _zagronStateInitialized = false;
+  int _zagronOutsideStreak = 0;
+  DateTime? _lastZagronAlertAt;
+  static const Duration _zagronAlertDebounce = Duration(seconds: 60);
 
   static const String _satelliteTileUrl =
       'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
@@ -226,6 +238,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _initTrackingService();
     _loadParkingLocation();
+    _loadZagron();
     _audioPlayer.setAudioContext(AudioContext(
       android: AudioContextAndroid(isSpeakerphoneOn: true, stayAwake: true, contentType: AndroidContentType.sonification, usageType: AndroidUsageType.alarm, audioFocus: AndroidAudioFocus.gainTransient),
     ));
@@ -270,6 +283,207 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     await prefs.remove('parking_lon');
     setState(() => _parkingLocation = null);
     await _removeParkingLayer();
+  }
+
+  Future<void> _loadZagron() async {
+    final prefs = await SharedPreferences.getInstance();
+    final zagronJson = prefs.getString('zagron_polygon');
+    if (zagronJson != null) {
+      try {
+        final List<dynamic> points = jsonDecode(zagronJson);
+        setState(() {
+          _zagronPoints = points.map((p) => LatLng(p['lat'] as double, p['lng'] as double)).toList();
+        });
+        await _drawZagronLayer();
+      } catch (e) {
+        debugPrint('Ошибка загрузки загона: $e');
+      }
+    }
+  }
+
+  Future<void> _saveZagron() async {
+    final prefs = await SharedPreferences.getInstance();
+    final pointsJson = _zagronPoints.map((p) => {'lat': p.latitude, 'lng': p.longitude}).toList();
+    await prefs.setString('zagron_polygon', jsonEncode(pointsJson));
+  }
+
+  Future<void> _clearZagron() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('zagron_polygon');
+    setState(() {
+      _zagronPoints.clear();
+      _isInsideZagron = false;
+      _zagronStateInitialized = false;
+    });
+    await _removeZagronLayer();
+  }
+
+  void _startDrawingZagron() {
+    setState(() {
+      _isDrawingZagron = true;
+      _zagronPoints.clear();
+    });
+    _toast('Режим рисования: тапайте по карте для добавления точек. Минимум 3 точки.');
+  }
+
+  void _finishDrawingZagron() {
+    if (_zagronPoints.length < 3) {
+      _toast('Нужно минимум 3 точки для полигона');
+      return;
+    }
+    setState(() {
+      _isDrawingZagron = false;
+      _zagronStateInitialized = false;
+    });
+    _saveZagron();
+    _drawZagronLayer();
+    _toast('Загон сохранён. Предупреждение при выходе активно.');
+  }
+
+  void _cancelDrawingZagron() {
+    setState(() {
+      _isDrawingZagron = false;
+      _zagronPoints.clear();
+    });
+    _removeZagronLayer();
+    _toast('Рисование отменено');
+  }
+
+  Future<void> _onMapTap(LatLng point) async {
+    if (!_isDrawingZagron) return;
+    
+    setState(() {
+      _zagronPoints.add(point);
+    });
+    
+    await _drawZagronPreview();
+  }
+
+  Future<void> _drawZagronPreview() async {
+    final ctrl = _mapCtrl;
+    if (ctrl == null || _zagronPoints.isEmpty) return;
+
+    try {
+      final coordinates = _zagronPoints.map((p) => [p.longitude, p.latitude]).toList();
+      
+      final geoJson = {
+        'type': 'Feature',
+        'geometry': {
+          'type': 'LineString',
+          'coordinates': coordinates,
+        },
+        'properties': {}
+      };
+
+      try { await ctrl.removeLayer('zagron_preview'); } catch (_) {}
+      try { await ctrl.removeSource('zagron_preview_source'); } catch (_) {}
+      
+      await ctrl.addGeoJsonSource('zagron_preview_source', geoJson);
+      await ctrl.addLineLayer(
+        'zagron_preview_source',
+        'zagron_preview',
+        LineLayerProperties(
+          lineColor: '#FFEB3B',
+          lineWidth: 3.0,
+          lineOpacity: 0.9,
+          lineCap: 'round',
+          lineJoin: 'round',
+        ),
+      );
+
+      // Добавляем точки вершин
+      final pointsGeoJson = {
+        'type': 'FeatureCollection',
+        'features': coordinates.map((coord) => {
+          'type': 'Feature',
+          'geometry': {'type': 'Point', 'coordinates': coord},
+          'properties': {}
+        }).toList(),
+      };
+
+      try { await ctrl.removeLayer('zagron_points'); } catch (_) {}
+      try { await ctrl.removeSource('zagron_points_source'); } catch (_) {}
+      
+      await ctrl.addGeoJsonSource('zagron_points_source', pointsGeoJson);
+      await ctrl.addCircleLayer(
+        'zagron_points_source',
+        'zagron_points',
+        CircleLayerProperties(
+          circleColor: '#FFEB3B',
+          circleRadius: 6.0,
+          circleStrokeColor: '#000000',
+          circleStrokeWidth: 2.0,
+        ),
+      );
+    } catch (e) {
+      debugPrint('Ошибка отрисовки предпросмотра загона: $e');
+    }
+  }
+
+  Future<void> _drawZagronLayer() async {
+    final ctrl = _mapCtrl;
+    if (ctrl == null || _zagronPoints.length < 3) return;
+
+    try {
+      final coordinates = _zagronPoints.map((p) => [p.longitude, p.latitude]).toList();
+      coordinates.add(coordinates.first); // Замыкаем полигон
+      
+      final geoJson = {
+        'type': 'Feature',
+        'geometry': {
+          'type': 'Polygon',
+          'coordinates': [coordinates],
+        },
+        'properties': {}
+      };
+
+      if (_zagronLayerAdded) {
+        await ctrl.setGeoJsonSource('zagron_source', geoJson);
+      } else {
+        try { await ctrl.removeLayer('zagron_fill'); } catch (_) {}
+        try { await ctrl.removeLayer('zagron_line'); } catch (_) {}
+        try { await ctrl.removeSource('zagron_source'); } catch (_) {}
+        
+        await ctrl.addGeoJsonSource('zagron_source', geoJson);
+        await ctrl.addFillLayer(
+          'zagron_source',
+          'zagron_fill',
+          FillLayerProperties(
+            fillColor: '#2196F333',
+            fillOutlineColor: '#2196F3',
+          ),
+        );
+        await ctrl.addLineLayer(
+          'zagron_source',
+          'zagron_line',
+          LineLayerProperties(
+            lineColor: '#2196F3',
+            lineWidth: 3.0,
+            lineOpacity: 0.9,
+          ),
+        );
+        _zagronLayerAdded = true;
+      }
+    } catch (e) {
+      debugPrint('Ошибка отрисовки загона: $e');
+    }
+  }
+
+  Future<void> _removeZagronLayer() async {
+    final ctrl = _mapCtrl;
+    if (ctrl == null) return;
+    try {
+      try { await ctrl.removeLayer('zagron_fill'); } catch (_) {}
+      try { await ctrl.removeLayer('zagron_line'); } catch (_) {}
+      try { await ctrl.removeLayer('zagron_preview'); } catch (_) {}
+      try { await ctrl.removeLayer('zagron_points'); } catch (_) {}
+      try { await ctrl.removeSource('zagron_source'); } catch (_) {}
+      try { await ctrl.removeSource('zagron_preview_source'); } catch (_) {}
+      try { await ctrl.removeSource('zagron_points_source'); } catch (_) {}
+      _zagronLayerAdded = false;
+    } catch (e) {
+      debugPrint('Ошибка удаления слоя загона: $e');
+    }
   }
 
   Future<void> _initTrackingService() async {
@@ -408,6 +622,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     _sirenPlayer.stop();
     _sirenPlayer.dispose();
     _borderAlertPlayer.dispose();
+    _zagronAlertPlayer.dispose();
     super.dispose();
   }
 
@@ -530,8 +745,16 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       try { await ctrl.removeSource('hunting_grounds_line_source'); } catch (_) {}
       try { await ctrl.removeLayer('parking_marker'); } catch (_) {}
       try { await ctrl.removeSource('parking_source'); } catch (_) {}
+      try { await ctrl.removeLayer('zagron_fill'); } catch (_) {}
+      try { await ctrl.removeLayer('zagron_line'); } catch (_) {}
+      try { await ctrl.removeLayer('zagron_preview'); } catch (_) {}
+      try { await ctrl.removeLayer('zagron_points'); } catch (_) {}
+      try { await ctrl.removeSource('zagron_source'); } catch (_) {}
+      try { await ctrl.removeSource('zagron_preview_source'); } catch (_) {}
+      try { await ctrl.removeSource('zagron_points_source'); } catch (_) {}
       _huntingLayerAdded = false;
       _parkingLayerAdded = false;
+      _zagronLayerAdded = false;
 
       if (_currentStyleIndex > 0) {
         await ctrl.addSource('satellite_source', RasterSourceProperties(tiles: [_satelliteTileUrl], tileSize: 256, minzoom: 0, maxzoom: 17, attribution: 'Tiles &copy; Esri &mdash; Source: Esri, Maxar, Earthstar Geographics'));
@@ -554,6 +777,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       await _loadAndDrawHuntingGrounds();
       if (_parkingLocation != null) {
         await _drawParkingLayer();
+      }
+      if (_zagronPoints.isNotEmpty) {
+        await _drawZagronLayer();
       }
     } catch (e) {
       debugPrint('Error updating style layers: $e');
@@ -802,6 +1028,56 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       _isInsideHuntingGround = false;
       _persistBorderState();
     }
+  }
+
+  void _checkZagronBorder(double lat, double lon) {
+    if (_zagronPoints.length < 3) return;
+    
+    // Создаём полигон из точек загона
+    final polygon = [_zagronPoints.map((p) => [p.latitude, p.longitude]).toList()];
+    
+    bool currentlyInside = GeoUtils.isPointInPolygon(lat, lon, polygon);
+
+    if (!_zagronStateInitialized) {
+      _zagronStateInitialized = true;
+      _isInsideZagron = currentlyInside;
+      _zagronOutsideStreak = 0;
+      return;
+    }
+
+    if (!currentlyInside) {
+      _zagronOutsideStreak += 1;
+    } else {
+      _zagronOutsideStreak = 0;
+    }
+
+    // Предупреждение при выходе (3 последовательных точки снаружи)
+    if (_isInsideZagron && _zagronOutsideStreak >= 3) {
+      _isInsideZagron = false;
+      final now = DateTime.now();
+      if (_lastZagronAlertAt == null ||
+          now.difference(_lastZagronAlertAt!) >= _zagronAlertDebounce) {
+        _lastZagronAlertAt = now;
+        _triggerZagronAlert();
+      }
+    } else if (currentlyInside) {
+      _isInsideZagron = true;
+    }
+  }
+
+  void _triggerZagronAlert() {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('⚠️ ВЫХОД ЗА ГРАНИЦЫ ЗАГОНА! Вернитесь в безопасную зону.'),
+        backgroundColor: Colors.red,
+        duration: Duration(seconds: 8),
+      ),
+    );
+    _zagronAlertPlayer.play(AssetSource('sounds/sos_siren.mp3'));
+    Future.delayed(const Duration(seconds: 5), () {
+      _zagronAlertPlayer.stop();
+    });
   }
 
   Future<void> _persistBorderState() async {
@@ -1297,6 +1573,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       _locating = false;
     });
     _checkHuntingGroundBorder(pos.latitude, pos.longitude);
+    _checkZagronBorder(pos.latitude, pos.longitude);
     await _syncMyLocationLayers(updateRings: AppSettings.showDistanceRings, updateTrack: trackUpdated);
     await _updateMyPositionInDb(newPos);
     if (_firstFix && _mapCtrl != null) {
@@ -1347,6 +1624,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     _lastBearingUpdate = null;
     _huntingLayerAdded = false;
     _parkingLayerAdded = false;
+    _zagronLayerAdded = false;
     try {
       final arrowBytes = await rootBundle.load('assets/icons/arrow.png');
       await ctrl.addImage('user_arrow', arrowBytes.buffer.asUint8List());
@@ -1606,6 +1884,74 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     );
   }
 
+  Widget _buildZagronControl() {
+    if (!_isDrawingZagron && _zagronPoints.isEmpty) return const SizedBox.shrink();
+    
+    return Positioned(
+      top: 80,
+      left: 16,
+      child: Column(
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: _isDrawingZagron ? Colors.yellow.shade900 : Colors.blue.shade900,
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Text(
+              _isDrawingZagron 
+                ? 'Рисование: ${_zagronPoints.length} точек' 
+                : 'Загон установлен',
+              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+            ),
+          ),
+          const SizedBox(height: 8),
+          if (_isDrawingZagron) ...[
+            FloatingActionButton(
+              heroTag: 'finish_zagron',
+              onPressed: _finishDrawingZagron,
+              backgroundColor: Colors.green,
+              child: const Icon(Icons.check),
+            ),
+            const SizedBox(height: 8),
+            FloatingActionButton(
+              heroTag: 'cancel_zagron',
+              onPressed: _cancelDrawingZagron,
+              backgroundColor: Colors.red,
+              child: const Icon(Icons.close),
+            ),
+          ] else ...[
+            FloatingActionButton(
+              heroTag: 'delete_zagron',
+              onPressed: () {
+                showDialog(
+                  context: context,
+                  builder: (ctx) => AlertDialog(
+                    title: const Text('Удалить загон?'),
+                    content: const Text('Границы загона будут удалены.'),
+                    actions: [
+                      TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Отмена')),
+                      FilledButton(
+                        onPressed: () {
+                          Navigator.of(ctx).pop();
+                          _clearZagron();
+                          _toast('Загон удалён');
+                        },
+                        child: const Text('Удалить'),
+                      ),
+                    ],
+                  ),
+                );
+              },
+              backgroundColor: Colors.red,
+              child: const Icon(Icons.delete),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final center = _lastCenter ?? _myPos ?? const LatLng(55.751244, 37.618423);
@@ -1661,6 +2007,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                 }
               } else if (value == 'parking') {
                 _showParkingDialog();
+              } else if (value == 'zagron') {
+                _showZagronDialog();
               } else if (value == 'battery_hint') {
                 _showBatteryHint();
               } else if (value == 'settings') {
@@ -1707,6 +2055,14 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                 ),
               ),
               PopupMenuItem<String>(
+                value: 'zagron',
+                child: ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(Icons.pentagon, color: _zagronPoints.isNotEmpty ? Colors.blue : Colors.white70),
+                  title: Text(_zagronPoints.isNotEmpty ? 'Границы загона (установлены)' : 'Нарисовать загон'),
+                ),
+              ),
+              PopupMenuItem<String>(
                 value: 'offline',
                 child: ListTile(
                   contentPadding: EdgeInsets.zero,
@@ -1734,6 +2090,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
             onCameraMove: _onCameraMove,
             onCameraIdle: _onCameraMoveEnd,
             compassEnabled: false,
+            onMapClick: (point, latLng) {
+              _onMapTap(latLng);
+            },
           ),
           Positioned(top: 16, right: 16, child: _buildCompass()),
           if (_isOfflineMode)
@@ -1746,6 +2105,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
               ),
             ),
           Positioned(left: 16, bottom: 16, child: _buildTrackControl()),
+          _buildZagronControl(),
         ],
       ),
       floatingActionButton: Column(
@@ -1809,6 +2169,62 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                 }
               },
               child: const Text('Отметить'),
+            ),
+          ],
+        ),
+      );
+    }
+  }
+
+  void _showZagronDialog() {
+    if (_isDrawingZagron) {
+      _toast('Вы уже в режиме рисования');
+      return;
+    }
+    
+    if (_zagronPoints.isNotEmpty) {
+      showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Загон уже установлен'),
+          content: const Text('Удалить текущий загон и нарисовать новый?'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Отмена'),
+            ),
+            FilledButton(
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                _clearZagron();
+                _startDrawingZagron();
+              },
+              child: const Text('Перерисовать'),
+            ),
+          ],
+        ),
+      );
+    } else {
+      showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Нарисовать загон?'),
+          content: const Text(
+            'Тапайте по карте, чтобы добавить точки полигона.\n'
+            'Минимум 3 точки.\n'
+            'При выходе за границы — предупреждение.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Отмена'),
+            ),
+            FilledButton(
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                _startDrawingZagron();
+              },
+              child: const Text('Начать рисование'),
             ),
           ],
         ),
