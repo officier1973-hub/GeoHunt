@@ -80,14 +80,11 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
       if (json == null) return 'Пустой файл';
 
       final type = json['type'];
-      int featureCount = 0;
       int polygonCount = 0;
       String geometryType = 'Неизвестно';
 
       if (type == 'FeatureCollection') {
         final features = json['features'] as List?;
-        featureCount = features?.length ?? 0;
-
         for (var feature in features ?? []) {
           final geom = feature['geometry'];
           if (geom != null) {
@@ -164,11 +161,7 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
       _regionStats[id] = await _analyzeRegionFile(fileName);
 
       setState(() => _downloadingRegionId = null);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Регион загружен')),
-        );
-      }
+      // Успешная загрузка: SnackBar не показываем — пользователь видит обновлённую статистику
     } catch (e) {
       setState(() => _downloadingRegionId = null);
       if (mounted) {
@@ -217,19 +210,11 @@ class _HuntingAreasScreenState extends State<HuntingAreasScreen> {
     if (_activeRegionId == id) {
       await prefs.remove('hunting_area_active_region');
       setState(() => _activeRegionId = null);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Слой выключен'), duration: Duration(seconds: 2)),
-        );
-      }
+      // Успешное выключение: SnackBar не показываем — чекбокс сам показывает состояние
     } else {
       await prefs.setString('hunting_area_active_region', id);
       setState(() => _activeRegionId = id);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Слой включён. Вернитесь на карту.'), duration: Duration(seconds: 2)),
-        );
-      }
+      // Успешное включение: SnackBar не показываем — чекбокс сам показывает состояние
     }
   }
 
