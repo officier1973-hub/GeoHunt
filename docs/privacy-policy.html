@@ -1,66 +1,169 @@
 <!DOCTYPE html>
 <html lang="ru">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Политика конфиденциальности — Коллективная охота</title>
   <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
     body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      max-width: 760px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      background-color: #121212;
+      color: #e0e0e0;
+      line-height: 1.6;
+      padding: 0;
+    }
+    .container {
+      max-width: 800px;
       margin: 0 auto;
       padding: 24px 16px 48px;
-      line-height: 1.6;
-      color: #1f2937;
-      background: #f9fafb;
     }
-    h1 { font-size: 24px; margin-bottom: 6px; color: #1b3b1a; }
-    h2 { font-size: 18px; margin-top: 24px; color: #1b3b1a; }
-    .meta { color: #6b7280; font-size: 14px; margin-bottom: 24px; }
-    ul { padding-left: 20px; }
-    li { margin-bottom: 6px; }
+    header {
+      margin-bottom: 24px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid #333;
+    }
+    h1 {
+      font-size: 24px;
+      font-weight: 700;
+      color: #ffffff;
+      margin-bottom: 8px;
+    }
+    .meta {
+      font-size: 13px;
+      color: #9e9e9e;
+    }
+    .card {
+      background-color: #1e1e1e;
+      border: 1px solid #2c2c2c;
+      border-radius: 12px;
+      padding: 20px;
+      margin-bottom: 16px;
+    }
+    .card h2 {
+      font-size: 17px;
+      font-weight: 700;
+      color: #ffffff;
+      margin-bottom: 12px;
+    }
+    .card p {
+      font-size: 14.5px;
+      color: #d0d0d0;
+      margin-bottom: 10px;
+    }
+    .card p:last-child {
+      margin-bottom: 0;
+    }
+    .card ul {
+      margin: 8px 0 8px 20px;
+      font-size: 14.5px;
+      color: #d0d0d0;
+    }
+    .card li {
+      margin-bottom: 6px;
+    }
+    .contact {
+      text-align: center;
+      padding: 24px 16px;
+      color: #9e9e9e;
+      font-size: 13px;
+    }
+    .contact a {
+      color: #64b5f6;
+      text-decoration: none;
+    }
+    .contact a:hover {
+      text-decoration: underline;
+    }
+    footer {
+      text-align: center;
+      padding: 16px;
+      font-size: 12px;
+      color: #666;
+      border-top: 1px solid #2c2c2c;
+      margin-top: 24px;
+    }
+    @media (max-width: 600px) {
+      .container {
+        padding: 16px 12px 32px;
+      }
+      h1 {
+        font-size: 20px;
+      }
+      .card {
+        padding: 16px;
+      }
+    }
   </style>
 </head>
 <body>
-  <h1>Политика конфиденциальности приложения «Коллективная охота»</h1>
-  <div class="meta">Пакет приложения: ru.geohunt.app · Дата обновления: 24.11.2026</div>
+  <div class="container">
+    <header>
+      <h1>Политика конфиденциальности приложения «Коллективная охота»</h1>
+      <div class="meta">Пакет: ru.geohunt.app · Обновлено: 07.12.2026</div>
+    </header>
 
-  <p>Настоящая Политика конфиденциальности описывает, какие данные обрабатывает мобильное приложение «Коллективная охота» (далее — «Приложение») и для каких целей они используются.</p>
+    <section class="card">
+      <h2>1. Какие данные обрабатываются</h2>
+      <p>Приложение не требует регистрации по телефону, почте или паспорту — используется анонимная техническая сессия.</p>
+      <ul>
+        <li><strong>Геолокация</strong> (в том числе в фоновом режиме во время активной группы или записи трека): используется для отображения вашей позиции напарникам, работы сигнала SOS, записи маршрута при выключенном экране, проверки пересечения границ охотугодий и загона, а также для получения прогноза погоды.</li>
+        <li><strong>Имя и роль в группе</strong>: произвольный никнейм и роль (Стрелок, Загонщик, Егерь), заданные вами добровольно.</li>
+        <li><strong>События охоты и треки</strong>: координаты, тип события, необязательные заметки и записанные маршруты.</li>
+        <li><strong>Локальные данные</strong>: настройки, кэш карт и скачанные данные охотугодий хранятся на вашем устройстве.</li>
+      </ul>
+    </section>
 
-  <h2>1. Какие данные обрабатываются</h2>
-  <p>Приложение не требует регистрации по номеру телефона, электронной почте или паспортным данным. Используется анонимная техническая сессия.</p>
-  <ul>
-    <li><strong>Геолокация (включая работу в фоновом режиме):</strong> координаты устройства передаются участникам вашей текущей группы в реальном времени, используются для отображения вашей позиции на карте, передачи экстренного сигнала SOS и локальной/облачной записи ваших маршрутов (треков) даже при выключенном экране.</li>
-    <li><strong>Имя и роль в группе:</strong> произвольное имя (никнейм) и выбранная роль («Стрелок», «Загонщик», «Егерь»), заданные пользователем добровольно для отображения на карте участникам группы.</li>
-    <li><strong>События на охоте:</strong> тип события («Видел», «Подранен», «Добыт»), координаты и необязательная текстовая заметка, отправленные пользователем группе.</li>
-    <li><strong>Маршруты (треки):</strong> записанные пользователем координаты и время пути.</li>
-    <li><strong>Локальные настройки:</strong> параметры точности GPS, частоты обновления, кругов дистанции и кэш картографических тайлов, хранящиеся на устройстве.</li>
-  </ul>
+    <section class="card">
+      <h2>2. Цели обработки данных</h2>
+      <p>Данные используются исключительно для:</p>
+      <ul>
+        <li>координации участников группы по коду;</li>
+        <li>оповещения о событиях и сигнале SOS;</li>
+        <li>записи, просмотра и экспорта (GPX / CSV) ваших треков;</li>
+        <li>отображения границ охотугодий и загона;</li>
+        <li>получения прогноза погоды по вашим координатам.</li>
+      </ul>
+    </section>
 
-  <h2>2. Цели обработки данных</h2>
-  <ul>
-    <li>Координация участников одной группы по 4-значному коду на карте в реальном времени.</li>
-    <li>Оповещение группы о событиях охоты и экстренном сигнале SOS.</li>
-    <li>Запись, хранение, просмотр и экспорт (GPX / CSV) личных маршрутов пользователя.</li>
-  </ul>
+    <section class="card">
+      <h2>3. Хранение и сторонние сервисы</h2>
+      <ul>
+        <li>Облачная синхронизация и хранение треков выполняются через <strong>Supabase</strong> по защищённому соединению HTTPS/TLS с изоляцией доступа (RLS).</li>
+        <li>Временные данные групп удаляются сервером автоматически: позиции неактивных участников — через 2 часа, события — через 7 дней, пустые группы — через 7 дней.</li>
+        <li>Картографические тайлы загружаются с серверов <strong>OpenFreeMap</strong> (© OpenStreetMap contributors) и <strong>Esri World Imagery</strong> (Tiles © Esri — Maxar, Earthstar Geographics).</li>
+        <li>Прогноз погоды загружается с сервера <strong>Open-Meteo</strong> (https://open-meteo.com) — передача координат происходит по защищённому HTTPS без регистрации и API-ключей.</li>
+        <li>Данные о границах охотугодий загружаются с <strong>GitHub Pages</strong> по открытым геоданным (ФГБУ «Центрохотконтроль» / OpenStreetMap).</li>
+        <li>Данные <strong>не передаются</strong> рекламным сетям и <strong>не продаются</strong> третьим лицам.</li>
+      </ul>
+    </section>
 
-  <h2>3. Хранение, сторонние сервисы и автоудаление</h2>
-  <ul>
-    <li>Для синхронизации данных группы и хранения треков используется облачная база данных <strong>Supabase</strong> (передача данных защищена HTTPS/TLS и политиками разграничения доступа RLS).</li>
-    <li>Временные данные групп очищаются автоматически: координаты неактивных участников — через 2 часа, события — через 7 дней, пустые группы — через 7 дней.</li>
-    <li>Для отображения карт загружаются картографические тайлы сервисов <strong>OpenFreeMap</strong> (© OpenStreetMap contributors) и <strong>Esri World Imagery</strong> (Tiles © Esri — Maxar, Earthstar Geographics).</li>
-    <li>Приложение не продаёт данные пользователей и не передаёт их рекламным сетям или брокерам данных.</li>
-  </ul>
+    <section class="card">
+      <h2>4. Удаление данных</h2>
+      <p>Вы можете в любой момент:</p>
+      <ul>
+        <li>выйти из группы;</li>
+        <li>удалить отдельные треки в разделе «История треков»;</li>
+        <li>полностью удалить все свои облачные и локальные данные кнопкой «Удалить все мои данные» в разделе «Настройки»;</li>
+        <li>удалить скачанные карты охотугодий кнопкой «Удалить» в экране «Карты охотугодий».</li>
+      </ul>
+    </section>
 
-  <h2>4. Удаление данных пользователем</h2>
-  <p>Пользователь в любой момент может удалить свои данные:</p>
-  <ul>
-    <li>выйти из группы на экране карты (метка участника удаляется с сервера);</li>
-    <li>удалить отдельные сохранённые треки в разделе «История треков»;</li>
-    <li>полностью удалить все свои облачные треки, метку в группе и локальные данные кнопкой <strong>«Удалить все мои данные»</strong> в разделе «Настройки» внутри Приложения.</li>
-  </ul>
+    <section class="card">
+      <h2>5. Контакты разработчика</h2>
+      <p>По всем вопросам, связанным с обработкой персональных данных и работой приложения, обращайтесь на электронную почту:</p>
+      <p style="text-align: center; font-size: 16px; margin-top: 12px;">
+        <a href="mailto:officier@mail.ru" style="color: #64b5f6; text-decoration: none;">officier@mail.ru</a>
+      </p>
+    </section>
 
-  <h2>5. Контакты</h2>
-  <p>По вопросам работы Приложения и обработки данных обращайтесь по адресу: <a href="mailto:ВАШ_EMAIL@example.com">ВАШ_EMAIL@example.com</a></p>
+    <footer>
+      © 2026 Коллективная охота · ru.geohunt.app
+    </footer>
+  </div>
 </body>
 </html>
