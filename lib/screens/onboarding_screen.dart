@@ -126,6 +126,38 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       ],
     ),
     _OnboardingSlide(
+      heroIcon: Icons.pentagon,
+      accentColor: Color(0xFF2196F3),
+      title: 'Загон, охотугодья и точка входа',
+      subtitle: 'Безопасность и границы на карте',
+      bullets: [
+        _OnboardingBullet(
+          icon: Icons.pentagon,
+          title: 'Границы загона',
+          text:
+              'В меню ⋮ → «Нарисовать загон»: тапайте по карте, чтобы обозначить зону. Предупреждение сиреной при выходе за границы. Загон общий для всей группы.',
+        ),
+        _OnboardingBullet(
+          icon: Icons.map,
+          title: 'Карты охотугодий',
+          text:
+              'В меню ⋮ → «Карты охотугодий» можно скачать и включить слой границ охотугодий региона. Предупреждение при пересечении границы.',
+        ),
+        _OnboardingBullet(
+          icon: Icons.local_parking,
+          title: 'Точка входа / парковки',
+          text:
+              'Меню ⋮ → «Отметить точку входа» — сохранит место, откуда вы начали. На карте появится зелёная метка.',
+        ),
+        _OnboardingBullet(
+          icon: Icons.wb_sunny,
+          title: 'Погода на день охоты',
+          text:
+              'Меню ⋮ → «Погода на день охоты» — сводка: температура, ветер, осадки, восход и закат. Данные Open-Meteo.',
+        ),
+      ],
+    ),
+    _OnboardingSlide(
       heroIcon: Icons.route,
       accentColor: Color(0xFFFFB300),
       title: 'Треки, история и экспорт',
@@ -167,7 +199,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           icon: Icons.my_location,
           title: 'Разрешения Android',
           text:
-              'Для стабильного фонового трекинга разрешите геолокацию «Всегда» и отключите жёсткую экономию батареи для GeoHunt.',
+              'Для стабильного фонового трекинга разрешите геолокацию «Всегда» и отключите жёсткую экономию батареи для «Коллективной охоты».',
         ),
         _OnboardingBullet(
           icon: Icons.check_circle_outline,
