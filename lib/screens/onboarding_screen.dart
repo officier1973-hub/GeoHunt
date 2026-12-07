@@ -128,20 +128,14 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     _OnboardingSlide(
       heroIcon: Icons.pentagon,
       accentColor: Color(0xFF2196F3),
-      title: 'Загон, охотугодья и точка входа',
-      subtitle: 'Безопасность и границы на карте',
+      title: 'Загон, точка входа и погода',
+      subtitle: 'Безопасность и планирование охоты',
       bullets: [
         _OnboardingBullet(
           icon: Icons.pentagon,
           title: 'Границы загона',
           text:
               'В меню ⋮ → «Нарисовать загон»: тапайте по карте, чтобы обозначить зону. Предупреждение сиреной при выходе за границы. Загон общий для всей группы.',
-        ),
-        _OnboardingBullet(
-          icon: Icons.map,
-          title: 'Карты охотугодий',
-          text:
-              'В меню ⋮ → «Карты охотугодий» можно скачать и включить слой границ охотугодий региона. Предупреждение при пересечении границы.',
         ),
         _OnboardingBullet(
           icon: Icons.local_parking,
