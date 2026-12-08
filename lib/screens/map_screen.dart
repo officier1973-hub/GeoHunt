@@ -2001,70 +2001,69 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     );
   }
 
-  Widget _buildZagronControl() {
+    Widget _buildZagronControl() {
     if (!_isDrawingZagron && _zagronPoints.isEmpty) return const SizedBox.shrink();
     
     return Positioned(
-      top: 80,
-      left: 16,
-      child: Column(
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: _isDrawingZagron ? Colors.yellow.shade900 : Colors.blue.shade900,
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: Text(
+      top: 70,
+      left: 8,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: _isDrawingZagron ? Colors.yellow.shade900 : Colors.blue.shade900,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
               _isDrawingZagron 
-                ? 'Рисование: ${_zagronPoints.length} точек' 
-                : 'Загон установлен',
-              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                ? '${_zagronPoints.length} т.' 
+                : 'Загон',
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 11,
+                fontWeight: FontWeight.w500,
+              ),
             ),
-          ),
-          const SizedBox(height: 8),
-          if (_isDrawingZagron) ...[
-            FloatingActionButton(
-              heroTag: 'finish_zagron',
-              onPressed: _finishDrawingZagron,
-              backgroundColor: Colors.green,
-              child: const Icon(Icons.check),
-            ),
-            const SizedBox(height: 8),
-            FloatingActionButton(
-              heroTag: 'cancel_zagron',
-              onPressed: _cancelDrawingZagron,
-              backgroundColor: Colors.red,
-              child: const Icon(Icons.close),
-            ),
-          ] else ...[
-            FloatingActionButton(
-              heroTag: 'delete_zagron',
-              onPressed: () {
-                showDialog(
-                  context: context,
-                  builder: (ctx) => AlertDialog(
-                    title: const Text('Удалить загон?'),
-                    content: const Text('Границы загона будут удалены для всей группы.'),
-                    actions: [
-                      TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Отмена')),
-                      FilledButton(
-                        onPressed: () {
-                          Navigator.of(ctx).pop();
-                          _clearZagron();
-                          _toast('Загон удалён');
-                        },
-                        child: const Text('Удалить'),
-                      ),
-                    ],
-                  ),
-                );
-              },
-              backgroundColor: Colors.red,
-              child: const Icon(Icons.delete),
-            ),
+            const SizedBox(width: 6),
+            if (_isDrawingZagron) ...[
+              InkWell(
+                onTap: _finishDrawingZagron,
+                child: const Icon(Icons.check, color: Colors.green, size: 18),
+              ),
+              const SizedBox(width: 4),
+              InkWell(
+                onTap: _cancelDrawingZagron,
+                child: const Icon(Icons.close, color: Colors.red, size: 18),
+              ),
+            ] else ...[
+              InkWell(
+                onTap: () {
+                  showDialog(
+                    context: context,
+                    builder: (ctx) => AlertDialog(
+                      title: const Text('Удалить загон?'),
+                      content: const Text('Границы загона будут удалены для всей группы.'),
+                      actions: [
+                        TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Отмена')),
+                        FilledButton(
+                          onPressed: () {
+                            Navigator.of(ctx).pop();
+                            _clearZagron();
+                            _toast('Загон удалён');
+                          },
+                          child: const Text('Удалить'),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+                child: const Icon(Icons.delete_outline, color: Colors.red, size: 18),
+              ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
