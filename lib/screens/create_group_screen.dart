@@ -67,7 +67,7 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(
-          builder: (_) => const NameInputScreen(),
+          builder: (_) => NameInputScreen(groupId: groupId),
         ),
       );
     } catch (e) {
