@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../app_session.dart';
 import 'name_input_screen.dart';
@@ -21,7 +20,6 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
   void initState() {
     super.initState();
     _generatedCode = _generateCode();
-    // Курсор сразу на поле ввода названия
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _nameFocus.requestFocus();
     });
@@ -64,7 +62,7 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
           .single();
 
       final groupId = response['id'] as String;
-      await AppSession.saveGroup(groupId, _generatedCode);
+      await AppSession.saveGroupInfo(groupId, _generatedCode);
 
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
