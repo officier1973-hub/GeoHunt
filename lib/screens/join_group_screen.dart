@@ -21,9 +21,9 @@ class _JoinGroupScreenState extends State<JoinGroupScreen> {
   }
 
   Future<void> _join() async {
-    final code = _codeCtrl.text.trim().toUpperCase();
+    final code = _codeCtrl.text.trim();
     if (code.isEmpty) {
-      setState(() => _error = 'Введите код группы');
+      setState(() => _error = 'Введите название группы');
       return;
     }
     setState(() {
@@ -49,7 +49,7 @@ class _JoinGroupScreenState extends State<JoinGroupScreen> {
       if (rows.isEmpty) {
         if (!mounted) return;
         setState(() {
-          _error = 'Группа с таким кодом не найдена';
+          _error = 'Группа с таким названием не найдена';
           _checking = false;
         });
         return;
@@ -85,31 +85,29 @@ class _JoinGroupScreenState extends State<JoinGroupScreen> {
             children: [
               const SizedBox(height: 32),
               const Text(
-                'Введите код группы',
+                'Введите название группы',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 12),
               const Text(
-                'Код можно получить у того, кто создал группу.',
+                'Название можно получить у того, кто создал группу (кнопка «Поделиться» на главном экране).',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 14, color: Colors.white60),
               ),
               const SizedBox(height: 32),
               TextField(
                 controller: _codeCtrl,
-                textCapitalization: TextCapitalization.characters,
-                maxLength: 6,
+                textCapitalization: TextCapitalization.words,
+                maxLength: 20,
                 textAlign: TextAlign.center,
                 style: const TextStyle(
-                  fontSize: 32,
+                  fontSize: 20,
                   fontWeight: FontWeight.bold,
-                  letterSpacing: 8,
-                  fontFamily: 'monospace',
                 ),
                 decoration: InputDecoration(
                   counterText: '',
-                  hintText: 'XXXX',
+                  hintText: 'Например: Y7EM или Охота 15 декабря',
                   border: const OutlineInputBorder(),
                   errorText: _error,
                 ),
