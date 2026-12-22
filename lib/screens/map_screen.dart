@@ -114,12 +114,14 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
   // Точка входа/парковки
   LatLng? _parkingLocation;
-    bool _isNavigationMode = false;
   bool _parkingLayerAdded = false;
+
   // Навигация к точке
   LatLng? _navigationTarget;
   bool _navigationLayerAdded = false;
-  // Загон (полигон) — теперь хранится в Supabase, привязан к группе
+  bool _isNavigationMode = false;
+
+  // Загон (полигон)
   List<LatLng> _zagronPoints = [];
   bool _isDrawingZagron = false;
   bool _zagronLayerAdded = false;
@@ -289,18 +291,15 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     await _removeParkingLayer();
   }
 
-  // Загон теперь загружается из Supabase по group_id
   Future<void> _loadZagron() async {
     final groupId = AppSession.groupId;
     if (groupId == null) return;
-
     try {
       final response = await Supabase.instance.client
           .from('groups')
           .select('zagron_polygon')
           .eq('id', groupId)
           .single();
-
       final zagronJson = response['zagron_polygon'];
       if (zagronJson != null && zagronJson is List && zagronJson.isNotEmpty) {
         final points = (zagronJson as List)
@@ -311,7 +310,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           _zagronStateInitialized = false;
         });
         await _drawZagronLayer();
-        debugPrint('Загон загружен из БД: ${points.length} точек');
       } else {
         setState(() {
           _zagronPoints.clear();
@@ -324,11 +322,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     }
   }
 
-  // Подписка на изменения загона в реальном времени
   void _subscribeToZagron() {
     final groupId = AppSession.groupId;
     if (groupId == null) return;
-
     _zagronSub?.cancel();
     _zagronSub = Supabase.instance.client
         .from('groups')
@@ -338,13 +334,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       if (rows.isEmpty) return;
       final row = rows.first;
       final zagronJson = row['zagron_polygon'];
-      
       if (zagronJson != null && zagronJson is List && zagronJson.isNotEmpty) {
         final points = (zagronJson as List)
             .map((p) => LatLng((p['lat'] as num).toDouble(), (p['lng'] as num).toDouble()))
             .toList();
-        
-        // Если точки изменились — перерисовываем
         if (!_listsEqual(_zagronPoints, points)) {
           setState(() {
             _zagronPoints = points;
@@ -352,7 +345,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
             _zagronLayerAdded = false;
           });
           _drawZagronLayer();
-          debugPrint('Загон обновлён через Realtime: ${points.length} точек');
         }
       } else {
         if (_zagronPoints.isNotEmpty) {
@@ -377,49 +369,32 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     return true;
   }
 
-  // Сохранение загона в Supabase
   Future<void> _saveZagron() async {
     final groupId = AppSession.groupId;
     if (groupId == null) {
       _toast('Нет активной группы');
       return;
     }
-
     try {
-      final pointsJson = _zagronPoints
-          .map((p) => {'lat': p.latitude, 'lng': p.longitude})
-          .toList();
-      
-      await Supabase.instance.client
-          .from('groups')
-          .update({'zagron_polygon': pointsJson})
-          .eq('id', groupId);
-      
-      debugPrint('Загон сохранён в БД: ${pointsJson.length} точек');
+      final pointsJson = _zagronPoints.map((p) => {'lat': p.latitude, 'lng': p.longitude}).toList();
+      await Supabase.instance.client.from('groups').update({'zagron_polygon': pointsJson}).eq('id', groupId);
     } catch (e) {
       debugPrint('Ошибка сохранения загона: $e');
       _toast('Ошибка сохранения загона: $e');
     }
   }
 
-  // Очистка загона в Supabase
   Future<void> _clearZagron() async {
     final groupId = AppSession.groupId;
     if (groupId == null) return;
-
     try {
-      await Supabase.instance.client
-          .from('groups')
-          .update({'zagron_polygon': null})
-          .eq('id', groupId);
-      
+      await Supabase.instance.client.from('groups').update({'zagron_polygon': null}).eq('id', groupId);
       setState(() {
         _zagronPoints.clear();
         _isInsideZagron = false;
         _zagronStateInitialized = false;
       });
       await _removeZagronLayer();
-      debugPrint('Загон удалён из БД');
     } catch (e) {
       debugPrint('Ошибка удаления загона: $e');
     }
@@ -455,15 +430,13 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       _zagronPoints.clear();
     });
     _removeZagronLayer();
-    _loadZagron(); // Восстанавливаем предыдущий загон из БД
+    _loadZagron();
     _toast('Рисование отменено');
   }
 
-    Future<void> _onMapTap(LatLng point) async {
+  Future<void> _onMapTap(LatLng point) async {
     if (_isDrawingZagron) {
-      setState(() {
-        _zagronPoints.add(point);
-      });
+      setState(() => _zagronPoints.add(point));
       await _drawZagronPreview();
     } else if (_isNavigationMode) {
       _startNavigationTo(point);
@@ -474,58 +447,18 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   Future<void> _drawZagronPreview() async {
     final ctrl = _mapCtrl;
     if (ctrl == null || _zagronPoints.isEmpty) return;
-
     try {
       final coordinates = _zagronPoints.map((p) => [p.longitude, p.latitude]).toList();
-      
-      final geoJson = {
-        'type': 'Feature',
-        'geometry': {
-          'type': 'LineString',
-          'coordinates': coordinates,
-        },
-        'properties': {}
-      };
-
+      final geoJson = {'type': 'Feature', 'geometry': {'type': 'LineString', 'coordinates': coordinates}, 'properties': {}};
       try { await ctrl.removeLayer('zagron_preview'); } catch (_) {}
       try { await ctrl.removeSource('zagron_preview_source'); } catch (_) {}
-      
       await ctrl.addGeoJsonSource('zagron_preview_source', geoJson);
-      await ctrl.addLineLayer(
-        'zagron_preview_source',
-        'zagron_preview',
-        LineLayerProperties(
-          lineColor: '#FFEB3B',
-          lineWidth: 3.0,
-          lineOpacity: 0.9,
-          lineCap: 'round',
-          lineJoin: 'round',
-        ),
-      );
-
-      final pointsGeoJson = {
-        'type': 'FeatureCollection',
-        'features': coordinates.map((coord) => {
-          'type': 'Feature',
-          'geometry': {'type': 'Point', 'coordinates': coord},
-          'properties': {}
-        }).toList(),
-      };
-
+      await ctrl.addLineLayer('zagron_preview_source', 'zagron_preview', LineLayerProperties(lineColor: '#FFEB3B', lineWidth: 3.0, lineOpacity: 0.9, lineCap: 'round', lineJoin: 'round'));
+      final pointsGeoJson = {'type': 'FeatureCollection', 'features': coordinates.map((coord) => {'type': 'Feature', 'geometry': {'type': 'Point', 'coordinates': coord}, 'properties': {}}).toList()};
       try { await ctrl.removeLayer('zagron_points'); } catch (_) {}
       try { await ctrl.removeSource('zagron_points_source'); } catch (_) {}
-      
       await ctrl.addGeoJsonSource('zagron_points_source', pointsGeoJson);
-      await ctrl.addCircleLayer(
-        'zagron_points_source',
-        'zagron_points',
-        CircleLayerProperties(
-          circleColor: '#FFEB3B',
-          circleRadius: 6.0,
-          circleStrokeColor: '#000000',
-          circleStrokeWidth: 2.0,
-        ),
-      );
+      await ctrl.addCircleLayer('zagron_points_source', 'zagron_points', CircleLayerProperties(circleColor: '#FFEB3B', circleRadius: 6.0, circleStrokeColor: '#000000', circleStrokeWidth: 2.0));
     } catch (e) {
       debugPrint('Ошибка отрисовки предпросмотра загона: $e');
     }
@@ -534,45 +467,19 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   Future<void> _drawZagronLayer() async {
     final ctrl = _mapCtrl;
     if (ctrl == null || _zagronPoints.length < 3) return;
-
     try {
       final coordinates = _zagronPoints.map((p) => [p.longitude, p.latitude]).toList();
       coordinates.add(coordinates.first);
-      
-      final geoJson = {
-        'type': 'Feature',
-        'geometry': {
-          'type': 'Polygon',
-          'coordinates': [coordinates],
-        },
-        'properties': {}
-      };
-
+      final geoJson = {'type': 'Feature', 'geometry': {'type': 'Polygon', 'coordinates': [coordinates]}, 'properties': {}};
       if (_zagronLayerAdded) {
         await ctrl.setGeoJsonSource('zagron_source', geoJson);
       } else {
         try { await ctrl.removeLayer('zagron_fill'); } catch (_) {}
         try { await ctrl.removeLayer('zagron_line'); } catch (_) {}
         try { await ctrl.removeSource('zagron_source'); } catch (_) {}
-        
         await ctrl.addGeoJsonSource('zagron_source', geoJson);
-        await ctrl.addFillLayer(
-          'zagron_source',
-          'zagron_fill',
-          FillLayerProperties(
-            fillColor: '#2196F333',
-            fillOutlineColor: '#2196F3',
-          ),
-        );
-        await ctrl.addLineLayer(
-          'zagron_source',
-          'zagron_line',
-          LineLayerProperties(
-            lineColor: '#2196F3',
-            lineWidth: 3.0,
-            lineOpacity: 0.9,
-          ),
-        );
+        await ctrl.addFillLayer('zagron_source', 'zagron_fill', FillLayerProperties(fillColor: '#2196F333', fillOutlineColor: '#2196F3'));
+        await ctrl.addLineLayer('zagron_source', 'zagron_line', LineLayerProperties(lineColor: '#2196F3', lineWidth: 3.0, lineOpacity: 0.9));
         _zagronLayerAdded = true;
       }
     } catch (e) {
@@ -594,6 +501,98 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       _zagronLayerAdded = false;
     } catch (e) {
       debugPrint('Ошибка удаления слоя загона: $e');
+    }
+  }
+
+  // --- НАВИГАЦИЯ ---
+  void _startNavigationTo(LatLng target) {
+    setState(() {
+      _navigationTarget = target;
+      _navigationLayerAdded = false;
+    });
+    _drawNavigationLayer();
+    _toast('Цель установлена. Линия обновляется при движении.');
+  }
+
+  void _cancelNavigation() {
+    setState(() {
+      _navigationTarget = null;
+      _navigationLayerAdded = false;
+    });
+    _removeNavigationLayer();
+    _toast('Навигация отменена');
+  }
+
+  Future<void> _drawNavigationLayer() async {
+    final ctrl = _mapCtrl;
+    if (ctrl == null || _navigationTarget == null || _myPos == null) return;
+    try {
+      final coordinates = [
+        [_myPos!.longitude, _myPos!.latitude],
+        [_navigationTarget!.longitude, _navigationTarget!.latitude],
+      ];
+      final geoJson = {'type': 'Feature', 'geometry': {'type': 'LineString', 'coordinates': coordinates}, 'properties': {}};
+      if (_navigationLayerAdded) {
+        await ctrl.setGeoJsonSource('navigation_source', geoJson);
+      } else {
+        try { await ctrl.removeLayer('navigation_line'); } catch (_) {}
+        try { await ctrl.removeLayer('navigation_target'); } catch (_) {}
+        try { await ctrl.removeSource('navigation_source'); } catch (_) {}
+        try { await ctrl.removeSource('navigation_target_source'); } catch (_) {}
+        await ctrl.addGeoJsonSource('navigation_source', geoJson);
+        await ctrl.addLineLayer('navigation_source', 'navigation_line', LineLayerProperties(lineColor: '#00E676', lineWidth: 4.0, lineOpacity: 0.8, lineCap: 'round', lineJoin: 'round', lineDasharray: [2, 2]));
+        final targetGeoJson = {'type': 'Feature', 'geometry': {'type': 'Point', 'coordinates': [_navigationTarget!.longitude, _navigationTarget!.latitude]}, 'properties': {}};
+        await ctrl.addGeoJsonSource('navigation_target_source', targetGeoJson);
+        await ctrl.addCircleLayer('navigation_target_source', 'navigation_target', CircleLayerProperties(circleColor: '#00E676', circleRadius: 8.0, circleStrokeColor: '#FFFFFF', circleStrokeWidth: 2.0));
+        _navigationLayerAdded = true;
+      }
+    } catch (e) {
+      debugPrint('Ошибка отрисовки навигации: $e');
+    }
+  }
+
+  Future<void> _removeNavigationLayer() async {
+    final ctrl = _mapCtrl;
+    if (ctrl == null) return;
+    try {
+      try { await ctrl.removeLayer('navigation_line'); } catch (_) {}
+      try { await ctrl.removeLayer('navigation_target'); } catch (_) {}
+      try { await ctrl.removeSource('navigation_source'); } catch (_) {}
+      try { await ctrl.removeSource('navigation_target_source'); } catch (_) {}
+      _navigationLayerAdded = false;
+    } catch (e) {
+      debugPrint('Ошибка удаления слоя навигации: $e');
+    }
+  }
+
+  void _showNavigationDialog() {
+    if (_navigationTarget != null) {
+      final distance = _myPos != null
+          ? geo.Geolocator.distanceBetween(_myPos!.latitude, _myPos!.longitude, _navigationTarget!.latitude, _navigationTarget!.longitude).round()
+          : 0;
+      showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Навигация активна'),
+          content: Text('Расстояние до цели: ${distance} м\n\nОтменить навигацию?'),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Продолжить')),
+            FilledButton(onPressed: () { Navigator.of(ctx).pop(); _cancelNavigation(); }, child: const Text('Отменить')),
+          ],
+        ),
+      );
+    } else {
+      showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Режим навигации'),
+          content: const Text('Тапните по карте, чтобы установить цель.\nЛиния будет перерисовываться при вашем движении.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Отмена')),
+            FilledButton(onPressed: () { Navigator.of(ctx).pop(); setState(() => _isNavigationMode = true); _toast('Тапните по карте для установки цели'); }, child: const Text('Начать')),
+          ],
+        ),
+      );
     }
   }
 
@@ -667,11 +666,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           children: [
             Text('Пройдено: ${TrackRecorder.formatDistance(_activeTrackDistance)} · Точек: ${_activeTrackPoints.length}', style: const TextStyle(color: Colors.white70)),
             const SizedBox(height: 16),
-            TextField(
-              controller: titleCtrl,
-              maxLength: 60,
-              decoration: const InputDecoration(labelText: 'Название трека', border: OutlineInputBorder()),
-            ),
+            TextField(controller: titleCtrl, maxLength: 60, decoration: const InputDecoration(labelText: 'Название трека', border: OutlineInputBorder())),
           ],
         ),
         actions: [
@@ -864,14 +859,15 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       try { await ctrl.removeSource('zagron_source'); } catch (_) {}
       try { await ctrl.removeSource('zagron_preview_source'); } catch (_) {}
       try { await ctrl.removeSource('zagron_points_source'); } catch (_) {}
-            try { await ctrl.removeLayer('navigation_line'); } catch (_) {}
+      try { await ctrl.removeLayer('navigation_line'); } catch (_) {}
       try { await ctrl.removeLayer('navigation_target'); } catch (_) {}
       try { await ctrl.removeSource('navigation_source'); } catch (_) {}
       try { await ctrl.removeSource('navigation_target_source'); } catch (_) {}
-      _navigationLayerAdded = false;
+      
       _huntingLayerAdded = false;
       _parkingLayerAdded = false;
       _zagronLayerAdded = false;
+      _navigationLayerAdded = false;
 
       if (_currentStyleIndex > 0) {
         await ctrl.addSource('satellite_source', RasterSourceProperties(tiles: [_satelliteTileUrl], tileSize: 256, minzoom: 0, maxzoom: 17, attribution: 'Tiles &copy; Esri &mdash; Source: Esri, Maxar, Earthstar Geographics'));
@@ -892,12 +888,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       await _syncMyLocationLayers(updateRings: true, updateTrack: true);
 
       await _loadAndDrawHuntingGrounds();
-      if (_parkingLocation != null) {
-        await _drawParkingLayer();
-      }
-      if (_zagronPoints.isNotEmpty) {
-        await _drawZagronLayer();
-      }
+      if (_parkingLocation != null) await _drawParkingLayer();
+      if (_zagronPoints.isNotEmpty) await _drawZagronLayer();
+      if (_navigationTarget != null) await _drawNavigationLayer();
     } catch (e) {
       debugPrint('Error updating style layers: $e');
     }
@@ -915,7 +908,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   Future<void> _loadAndDrawHuntingGrounds() async {
     final prefs = await SharedPreferences.getInstance();
     final activeRegionId = prefs.getString('hunting_area_active_region');
-    
     _huntingPolygons.clear();
     _huntingLines.clear();
     _borderStateInitialized = false;
@@ -940,7 +932,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       final file = File(path);
       if (await file.exists()) {
         final allPolygons = await GeoUtils.parseHuntingGrounds(file);
-        
         for (var polygon in allPolygons) {
           if (polygon.isEmpty) continue;
           final firstRing = polygon.first;
@@ -950,8 +941,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
             _huntingLines.add(firstRing);
           }
         }
-        
-        debugPrint('Охотугодья: полигонов=${_huntingPolygons.length}, линий=${_huntingLines.length}');
       }
     }
 
@@ -984,19 +973,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   Future<void> _drawHuntingLayer() async {
     final ctrl = _mapCtrl;
     if (ctrl == null) return;
-    
     try {
       if (_huntingPolygons.isNotEmpty) {
         final geoJsonPolygons = _convertToGeoJsonFormat(_huntingPolygons);
-        final features = geoJsonPolygons.map((polygon) {
-          return {
-            'type': 'Feature',
-            'geometry': {'type': 'Polygon', 'coordinates': polygon},
-            'properties': {'name': 'Охотугодье'}
-          };
-        }).toList();
+        final features = geoJsonPolygons.map((polygon) => {'type': 'Feature', 'geometry': {'type': 'Polygon', 'coordinates': polygon}, 'properties': {'name': 'Охотугодье'}}).toList();
         final geoJson = {'type': 'FeatureCollection', 'features': features};
-
         if (_huntingLayerAdded) {
           await ctrl.setGeoJsonSource('hunting_grounds_source', geoJson);
         } else {
@@ -1004,29 +985,13 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           try { await ctrl.removeSource('hunting_grounds_source'); } catch (_) {}
           await Future.delayed(const Duration(milliseconds: 50));
           await ctrl.addGeoJsonSource('hunting_grounds_source', geoJson);
-          await ctrl.addFillLayer(
-            'hunting_grounds_source',
-            'hunting_grounds_fill',
-            FillLayerProperties(
-              fillColor: '#FF000033',
-              fillOutlineColor: '#FF0000C0',
-              fillAntialias: true,
-            ),
-          );
+          await ctrl.addFillLayer('hunting_grounds_source', 'hunting_grounds_fill', FillLayerProperties(fillColor: '#FF000033', fillOutlineColor: '#FF0000C0', fillAntialias: true));
         }
       }
-
       if (_huntingLines.isNotEmpty) {
         final geoJsonLines = _convertLinesToGeoJsonFormat(_huntingLines);
-        final features = geoJsonLines.map((line) {
-          return {
-            'type': 'Feature',
-            'geometry': {'type': 'LineString', 'coordinates': line},
-            'properties': {'name': 'Граница'}
-          };
-        }).toList();
+        final features = geoJsonLines.map((line) => {'type': 'Feature', 'geometry': {'type': 'LineString', 'coordinates': line}, 'properties': {'name': 'Граница'}}).toList();
         final geoJson = {'type': 'FeatureCollection', 'features': features};
-
         if (_huntingLayerAdded) {
           await ctrl.setGeoJsonSource('hunting_grounds_line_source', geoJson);
         } else {
@@ -1034,20 +999,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           try { await ctrl.removeSource('hunting_grounds_line_source'); } catch (_) {}
           await Future.delayed(const Duration(milliseconds: 50));
           await ctrl.addGeoJsonSource('hunting_grounds_line_source', geoJson);
-          await ctrl.addLineLayer(
-            'hunting_grounds_line_source',
-            'hunting_grounds_line',
-            LineLayerProperties(
-              lineColor: '#FF0000',
-              lineWidth: 2.5,
-              lineOpacity: 0.9,
-              lineCap: 'round',
-              lineJoin: 'round',
-            ),
-          );
+          await ctrl.addLineLayer('hunting_grounds_line_source', 'hunting_grounds_line', LineLayerProperties(lineColor: '#FF0000', lineWidth: 2.5, lineOpacity: 0.9, lineCap: 'round', lineJoin: 'round'));
         }
       }
-
       _huntingLayerAdded = true;
     } catch (e) {
       debugPrint('Ошибка отрисовки слоя охотугодий: $e');
@@ -1057,35 +1011,16 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   Future<void> _drawParkingLayer() async {
     final ctrl = _mapCtrl;
     if (ctrl == null || _parkingLocation == null) return;
-    
     try {
-      final geoJson = {
-        'type': 'Feature',
-        'geometry': {
-          'type': 'Point',
-          'coordinates': [_parkingLocation!.longitude, _parkingLocation!.latitude]
-        },
-        'properties': {'name': 'Парковка'}
-      };
-
+      final geoJson = {'type': 'Feature', 'geometry': {'type': 'Point', 'coordinates': [_parkingLocation!.longitude, _parkingLocation!.latitude]}, 'properties': {'name': 'Парковка'}};
       if (_parkingLayerAdded) {
         await ctrl.setGeoJsonSource('parking_source', geoJson);
       } else {
         try { await ctrl.removeLayer('parking_marker'); } catch (_) {}
         try { await ctrl.removeSource('parking_source'); } catch (_) {}
         await Future.delayed(const Duration(milliseconds: 50));
-        
         await ctrl.addGeoJsonSource('parking_source', geoJson);
-        await ctrl.addSymbolLayer(
-          'parking_source',
-          'parking_marker',
-          SymbolLayerProperties(
-            iconImage: 'parking_icon',
-            iconSize: 1.5,
-            iconAllowOverlap: true,
-            iconIgnorePlacement: true,
-          ),
-        );
+        await ctrl.addSymbolLayer('parking_source', 'parking_marker', SymbolLayerProperties(iconImage: 'parking_icon', iconSize: 1.5, iconAllowOverlap: true, iconIgnorePlacement: true));
         _parkingLayerAdded = true;
       }
     } catch (e) {
@@ -1114,7 +1049,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         break;
       }
     }
-
     if (!_borderStateInitialized) {
       _borderStateInitialized = true;
       _insideStreak = currentlyInside ? 1 : 0;
@@ -1123,7 +1057,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       _persistBorderState();
       return;
     }
-
     if (currentlyInside) {
       _insideStreak += 1;
       _outsideStreak = 0;
@@ -1131,13 +1064,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       _outsideStreak += 1;
       _insideStreak = 0;
     }
-
     if (!_isInsideHuntingGround && _insideStreak >= _requiredStreak) {
       _isInsideHuntingGround = true;
       _persistBorderState();
       final now = DateTime.now();
-      if (_lastBorderAlertAt == null ||
-          now.difference(_lastBorderAlertAt!) >= _borderAlertDebounce) {
+      if (_lastBorderAlertAt == null || now.difference(_lastBorderAlertAt!) >= _borderAlertDebounce) {
         _lastBorderAlertAt = now;
         _triggerBorderAlert();
       }
@@ -1149,29 +1080,23 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
   void _checkZagronBorder(double lat, double lon) {
     if (_zagronPoints.length < 3) return;
-    
     final polygon = [_zagronPoints.map((p) => [p.latitude, p.longitude]).toList()];
-    
     bool currentlyInside = GeoUtils.isPointInPolygon(lat, lon, polygon);
-
     if (!_zagronStateInitialized) {
       _zagronStateInitialized = true;
       _isInsideZagron = currentlyInside;
       _zagronOutsideStreak = 0;
       return;
     }
-
     if (!currentlyInside) {
       _zagronOutsideStreak += 1;
     } else {
       _zagronOutsideStreak = 0;
     }
-
     if (_isInsideZagron && _zagronOutsideStreak >= 3) {
       _isInsideZagron = false;
       final now = DateTime.now();
-      if (_lastZagronAlertAt == null ||
-          now.difference(_lastZagronAlertAt!) >= _zagronAlertDebounce) {
+      if (_lastZagronAlertAt == null || now.difference(_lastZagronAlertAt!) >= _zagronAlertDebounce) {
         _lastZagronAlertAt = now;
         _triggerZagronAlert();
       }
@@ -1183,16 +1108,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   void _triggerZagronAlert() {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('⚠️ ВЫХОД ЗА ГРАНИЦЫ ЗАГОНА! Вернитесь в безопасную зону.'),
-        backgroundColor: Colors.red,
-        duration: Duration(seconds: 8),
-      ),
+      const SnackBar(content: Text('⚠️ ВЫХОД ЗА ГРАНИЦЫ ЗАГОНА! Вернитесь в безопасную зону.'), backgroundColor: Colors.red, duration: Duration(seconds: 8)),
     );
     _zagronAlertPlayer.play(AssetSource('sounds/sos_siren.mp3'));
-    Future.delayed(const Duration(seconds: 5), () {
-      _zagronAlertPlayer.stop();
-    });
+    Future.delayed(const Duration(seconds: 5), () { _zagronAlertPlayer.stop(); });
   }
 
   Future<void> _persistBorderState() async {
@@ -1212,10 +1131,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Не удалось открыть настройки батареи. Найдите «Коллективная охота» в настройках энергопотребления и выберите «Без ограничений».'),
-          duration: Duration(seconds: 6),
-        ),
+        const SnackBar(content: Text('Не удалось открыть настройки батареи. Найдите «Коллективная охота» в настройках энергопотребления и выберите «Без ограничений».'), duration: Duration(seconds: 6)),
       );
     }
   }
@@ -1225,25 +1141,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Стабильность фоновой записи'),
-        content: const Text(
-          'На прошивках Xiaomi/MIUI, Huawei/EMUI и Samsung OneUI система может останавливать фоновый сервис и GPS-запись ради экономии батареи.\n\n'
-          'Рекомендуется:\n'
-          '1. Отключить оптимизацию батареи для этого приложения;\n'
-          '2. Разрешить автостарт (MIUI);\n'
-          '3. Закрепить приложение в списке недавних задач.',
-        ),
+        content: const Text('На прошивках Xiaomi/MIUI, Huawei/EMUI и Samsung OneUI система может останавливать фоновый сервис и GPS-запись ради экономии батареи.\n\nРекомендуется:\n1. Отключить оптимизацию батареи для этого приложения;\n2. Разрешить автостарт (MIUI);\n3. Закрепить приложение в списке недавних задач.'),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Позже'),
-          ),
-          FilledButton(
-            onPressed: () {
-              Navigator.of(ctx).pop();
-              _openBatterySettings();
-            },
-            child: const Text('Открыть настройки'),
-          ),
+          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Позже')),
+          FilledButton(onPressed: () { Navigator.of(ctx).pop(); _openBatterySettings(); }, child: const Text('Открыть настройки')),
         ],
       ),
     );
@@ -1252,16 +1153,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   void _triggerBorderAlert() {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('⚠️ Пересечение границы охотугодья! Проверьте путёвку.'),
-        backgroundColor: Colors.redAccent,
-        duration: Duration(seconds: 5),
-      ),
+      const SnackBar(content: Text('⚠️ Пересечение границы охотугодья! Проверьте путёвку.'), backgroundColor: Colors.redAccent, duration: Duration(seconds: 5)),
     );
     _borderAlertPlayer.play(AssetSource('sounds/sos_siren.mp3'));
-    Future.delayed(const Duration(seconds: 3), () {
-      _borderAlertPlayer.stop();
-    });
+    Future.delayed(const Duration(seconds: 3), () { _borderAlertPlayer.stop(); });
   }
 
   Future<void> _syncMyLocationLayers({bool updateRings = false, bool updateTrack = false}) async {
@@ -1364,16 +1259,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       await ctrl.addGeoJsonSource('distance_rings_labels_source', labelsGeoJson);
       await ctrl.addLineLayer('distance_rings_source', 'distance_rings_casing_layer', LineLayerProperties(lineColor: '#000000', lineWidth: 3.0, lineOpacity: 0.35));
       await ctrl.addLineLayer('distance_rings_source', 'distance_rings_layer', LineLayerProperties(lineColor: '#29B6F6', lineWidth: 1.5, lineOpacity: 0.9));
-      await ctrl.addSymbolLayer('distance_rings_labels_source', 'distance_rings_labels_layer', SymbolLayerProperties(
-        textField: ['get', 'label'],
-        textSize: 11,
-        textColor: '#E1F5FE',
-        textHaloColor: '#000000',
-        textHaloWidth: 1.8,
-        textFont: ['Noto Sans Regular'],
-        textAllowOverlap: false,
-        textOffset: [0, -0.7],
-      ));
+      await ctrl.addSymbolLayer('distance_rings_labels_source', 'distance_rings_labels_layer', SymbolLayerProperties(textField: ['get', 'label'], textSize: 11, textColor: '#E1F5FE', textHaloColor: '#000000', textHaloWidth: 1.8, textFont: ['Noto Sans Regular'], textAllowOverlap: false, textOffset: [0, -0.7]));
       _ringsLayersReady = true;
     } catch (e) {
       debugPrint('Ошибка обновления слоя кругов расстояния: $e');
@@ -1515,11 +1401,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           title: const Row(children: [Icon(Icons.warning_amber_rounded, color: Colors.white, size: 32), SizedBox(width: 8), Text('SOS!', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold))]),
           content: Text('Охотник "$name" просит о помощи!\n\nПосмотрите на карту, его точка выделена красным.', style: const TextStyle(color: Colors.white, fontSize: 16)),
           actions: [
-            FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: Colors.red),
-              onPressed: () { _sirenPlayer.stop(); Navigator.of(ctx).pop(); },
-              child: const Text('Понятно'),
-            ),
+            FilledButton(style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: Colors.red), onPressed: () { _sirenPlayer.stop(); Navigator.of(ctx).pop(); }, child: const Text('Понятно')),
           ],
         );
       },
@@ -1547,11 +1429,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     }
     try {
       final newState = !_mySosActive;
-      await Supabase.instance.client.from('hunters').update({
-        'sos': newState,
-        'sos_at': newState ? DateTime.now().toUtc().toIso8601String() : null,
-        'updated_at': DateTime.now().toUtc().toIso8601String(),
-      }).eq('id', hunterId);
+      await Supabase.instance.client.from('hunters').update({'sos': newState, 'sos_at': newState ? DateTime.now().toUtc().toIso8601String() : null, 'updated_at': DateTime.now().toUtc().toIso8601String()}).eq('id', hunterId);
       setState(() => _mySosActive = newState);
       if (newState) _toast('Сигнал SOS отправлен!');
     } catch (e) {
@@ -1604,10 +1482,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _logout() async {
-        _navigationTarget = null;
-    _navigationLayerAdded = false;
-    _isNavigationMode = false;
-    _removeNavigationLayer();
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -1625,14 +1499,17 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     await AppSession.clear();
     FlutterBackgroundService().invoke('stopService');
     
-    // Очищаем локальное состояние загона при выходе
     setState(() {
       _zagronPoints.clear();
       _isInsideZagron = false;
       _zagronStateInitialized = false;
       _zagronLayerAdded = false;
+      _navigationTarget = null;
+      _navigationLayerAdded = false;
+      _isNavigationMode = false;
     });
     _removeZagronLayer();
+    _removeNavigationLayer();
     _zagronSub?.cancel();
     
     if (hunterId != null) {
@@ -1704,9 +1581,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     });
     _checkHuntingGroundBorder(pos.latitude, pos.longitude);
     _checkZagronBorder(pos.latitude, pos.longitude);
-        if (_navigationTarget != null) {
+    
+    if (_navigationTarget != null) {
       await _drawNavigationLayer();
     }
+    
     await _syncMyLocationLayers(updateRings: AppSettings.showDistanceRings, updateTrack: trackUpdated);
     await _updateMyPositionInDb(newPos);
     if (_firstFix && _mapCtrl != null) {
@@ -1732,11 +1611,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     if (_lastDbUpdate != null && now.difference(_lastDbUpdate!) < AppSettings.dbInterval) return;
     _lastDbUpdate = now;
     try {
-      await Supabase.instance.client.from('hunters').update({
-        'lat': pos.latitude,
-        'lon': pos.longitude,
-        'updated_at': DateTime.now().toUtc().toIso8601String(),
-      }).eq('id', hunterId);
+      await Supabase.instance.client.from('hunters').update({'lat': pos.latitude, 'lon': pos.longitude, 'updated_at': DateTime.now().toUtc().toIso8601String()}).eq('id', hunterId);
     } catch (e) {
       debugPrint('Не удалось обновить позицию в БД: $e');
     }
@@ -1747,7 +1622,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   Future<void> _onStyleLoaded() async {
     final ctrl = _mapCtrl;
     if (ctrl == null) return;
-    _navigationLayerAdded = false;
     _userLayerReady = false;
     _ringsLayersReady = false;
     _trackLayersReady = false;
@@ -1759,6 +1633,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     _huntingLayerAdded = false;
     _parkingLayerAdded = false;
     _zagronLayerAdded = false;
+    _navigationLayerAdded = false;
     try {
       final arrowBytes = await rootBundle.load('assets/icons/arrow.png');
       await ctrl.addImage('user_arrow', arrowBytes.buffer.asUint8List());
@@ -1775,10 +1650,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     }
     await _updateStyleLayers();
     await _loadAndDrawHuntingGrounds();
-    await _loadZagron(); // Загружаем загон из БД после инициализации карты
-    if (_parkingLocation != null) {
-      await _drawParkingLayer();
-    }
+    await _loadZagron();
+    if (_parkingLocation != null) await _drawParkingLayer();
   }
 
   Future<void> _updateOthersLayer() async {
@@ -1803,11 +1676,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         String label = name;
         if (isSos) label = 'SOS! $name';
         else if (age != null && age > const Duration(minutes: 5)) label = '$name · ${_formatAge(age)}';
-        return {
-          'type': 'Feature',
-          'geometry': {'type': 'Point', 'coordinates': [h['lon'], h['lat']]},
-          'properties': {'name': name, 'color': color, 'label': label, 'radius': radius, 'strokeWidth': strokeWidth},
-        };
+        return {'type': 'Feature', 'geometry': {'type': 'Point', 'coordinates': [h['lon'], h['lat']]}, 'properties': {'name': name, 'color': color, 'label': label, 'radius': radius, 'strokeWidth': strokeWidth}};
       }).toList();
       await ctrl.addGeoJsonSource('others_source', {'type': 'FeatureCollection', 'features': features});
       await ctrl.addCircleLayer('others_source', 'others_layer', CircleLayerProperties(circleColor: ['to-color', ['get', 'color']], circleRadius: ['get', 'radius'], circleStrokeColor: '#FFFFFF', circleStrokeWidth: ['get', 'strokeWidth']));
@@ -1839,11 +1708,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         String label = '$hunterName: $typeLabel';
         if (note != null && note.isNotEmpty) label += ' ($note)';
         if (age != null && age > const Duration(minutes: 5)) label += ' · ${_formatAge(age)}';
-        return {
-          'type': 'Feature',
-          'geometry': {'type': 'Point', 'coordinates': [e['lon'], e['lat']]},
-          'properties': {'icon': iconId, 'label': label},
-        };
+        return {'type': 'Feature', 'geometry': {'type': 'Point', 'coordinates': [e['lon'], e['lat']]}, 'properties': {'icon': iconId, 'label': label}};
       }).toList();
       await ctrl.addGeoJsonSource('events_source', {'type': 'FeatureCollection', 'features': features});
       await ctrl.addSymbolLayer('events_source', 'events_icons_layer', SymbolLayerProperties(iconImage: ['get', 'icon'], iconSize: 1.5, iconAllowOverlap: true, iconIgnorePlacement: true));
@@ -1882,23 +1747,13 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                     ],
                   ),
                   const SizedBox(height: 24),
-                  TextField(
-                    controller: noteCtrl,
-                    maxLines: 2,
-                    maxLength: 200,
-                    decoration: const InputDecoration(labelText: 'Заметка (необязательно)', hintText: 'Например: крупный секач, ушёл на север', border: OutlineInputBorder()),
-                  ),
+                  TextField(controller: noteCtrl, maxLines: 2, maxLength: 200, decoration: const InputDecoration(labelText: 'Заметка (необязательно)', hintText: 'Например: крупный секач, ушёл на север', border: OutlineInputBorder())),
                   const SizedBox(height: 16),
-                  FilledButton.icon(
-                    icon: const Icon(Icons.send),
-                    label: const Text('Отправить событие'),
-                    style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 16)),
-                    onPressed: () async {
-                      final note = noteCtrl.text.trim();
-                      Navigator.of(ctx).pop();
-                      await _sendEvent(selectedType, note);
-                    },
-                  ),
+                  FilledButton.icon(icon: const Icon(Icons.send), label: const Text('Отправить событие'), style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 16)), onPressed: () async {
+                    final note = noteCtrl.text.trim();
+                    Navigator.of(ctx).pop();
+                    await _sendEvent(selectedType, note);
+                  }),
                 ],
               ),
             );
@@ -1915,18 +1770,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         onTap: () => onSelect(type),
         child: Container(
           padding: const EdgeInsets.symmetric(vertical: 16),
-          decoration: BoxDecoration(
-            color: isSelected ? color.withOpacity(0.2) : Colors.transparent,
-            border: Border.all(color: isSelected ? color : Colors.white24, width: isSelected ? 2 : 1),
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Column(
-            children: [
-              Icon(Icons.location_on, color: color, size: 28),
-              const SizedBox(height: 8),
-              Text(label, style: TextStyle(fontWeight: isSelected ? FontWeight.bold : FontWeight.normal, color: isSelected ? Colors.white : Colors.white70)),
-            ],
-          ),
+          decoration: BoxDecoration(color: isSelected ? color.withOpacity(0.2) : Colors.transparent, border: Border.all(color: isSelected ? color : Colors.white24, width: isSelected ? 2 : 1), borderRadius: BorderRadius.circular(12)),
+          child: Column(children: [Icon(Icons.location_on, color: color, size: 28), const SizedBox(height: 8), Text(label, style: TextStyle(fontWeight: isSelected ? FontWeight.bold : FontWeight.normal, color: isSelected ? Colors.white : Colors.white70))]),
         ),
       ),
     );
@@ -1939,15 +1784,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     final pos = _myPos;
     if (groupId == null || hunterId == null || hunterName == null || pos == null) return;
     try {
-      await Supabase.instance.client.from('events').insert({
-        'group_id': groupId,
-        'hunter_id': hunterId,
-        'hunter_name': hunterName,
-        'type': type,
-        'lat': pos.latitude,
-        'lon': pos.longitude,
-        'note': note.isEmpty ? null : note,
-      });
+      await Supabase.instance.client.from('events').insert({'group_id': groupId, 'hunter_id': hunterId, 'hunter_name': hunterName, 'type': type, 'lat': pos.latitude, 'lon': pos.longitude, 'note': note.isEmpty ? null : note});
       _toast('Событие добавлено');
     } catch (e) {
       _toast('Ошибка отправки события: $e');
@@ -1970,12 +1807,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         child: Container(
           width: 48, height: 48,
           decoration: BoxDecoration(color: Colors.black.withOpacity(0.55), shape: BoxShape.circle, border: Border.all(color: Colors.white70, width: 1.5), boxShadow: const [BoxShadow(color: Colors.black38, blurRadius: 6, offset: Offset(0, 2))]),
-          child: Center(
-            child: Transform.rotate(
-              angle: -_mapBearing * (math.pi / 180.0),
-              child: CustomPaint(size: const Size(32, 32), painter: _CompassNeedlePainter()),
-            ),
-          ),
+          child: Center(child: Transform.rotate(angle: -_mapBearing * (math.pi / 180.0), child: CustomPaint(size: const Size(32, 32), painter: _CompassNeedlePainter()))),
         ),
       ),
     );
@@ -1983,14 +1815,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
   Widget _buildTrackControl() {
     if (!_isRecordingTrack) {
-      return FloatingActionButton.extended(
-        heroTag: 'track_fab',
-        onPressed: _startTrackRecording,
-        backgroundColor: const Color(0xFF2E4A2C),
-        foregroundColor: Colors.white,
-        icon: const Icon(Icons.route),
-        label: const Text('Запись трека'),
-      );
+      return FloatingActionButton.extended(heroTag: 'track_fab', onPressed: _startTrackRecording, backgroundColor: const Color(0xFF2E4A2C), foregroundColor: Colors.white, icon: const Icon(Icons.route), label: const Text('Запись трека'));
     }
     final elapsed = _trackStartedAt != null ? DateTime.now().toUtc().difference(_trackStartedAt!) : Duration.zero;
     final timeStr = TrackRecorder.formatDuration(elapsed.isNegative ? Duration.zero : elapsed);
@@ -2004,74 +1829,40 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         onTap: _showStopTrackDialog,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.fiber_manual_record, color: Colors.white, size: 16),
-              const SizedBox(width: 8),
-              Text('$timeStr · $distStr', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13)),
-              const SizedBox(width: 8),
-              const Icon(Icons.stop_circle_outlined, color: Colors.white, size: 20),
-            ],
-          ),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [const Icon(Icons.fiber_manual_record, color: Colors.white, size: 16), const SizedBox(width: 8), Text('$timeStr · $distStr', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13)), const SizedBox(width: 8), const Icon(Icons.stop_circle_outlined, color: Colors.white, size: 20)]),
         ),
       ),
     );
   }
 
-      Widget _buildZagronControl() {
+  Widget _buildZagronControl() {
     if (!_isDrawingZagron && _zagronPoints.isEmpty) return const SizedBox.shrink();
-    
     if (_isDrawingZagron) {
-      // Режим рисования — полноценные кнопки и надпись
       return Positioned(
-        top: 70,
+        top: 10,
         left: 16,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                color: Colors.yellow.shade900,
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Text(
-                'Рисование: ${_zagronPoints.length} точек',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 11,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
+              decoration: BoxDecoration(color: Colors.yellow.shade900, borderRadius: BorderRadius.circular(16)),
+              child: Text('Рисование: ${_zagronPoints.length} точек', style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
             ),
             const SizedBox(height: 8),
             Row(
               children: [
-                FloatingActionButton(
-                  heroTag: 'finish_zagron',
-                  onPressed: _finishDrawingZagron,
-                  backgroundColor: Colors.green,
-                  mini: true,
-                  child: const Icon(Icons.check, size: 20),
-                ),
+                FloatingActionButton(heroTag: 'finish_zagron', onPressed: _finishDrawingZagron, backgroundColor: Colors.green, mini: true, child: const Icon(Icons.check, size: 20)),
                 const SizedBox(width: 8),
-                FloatingActionButton(
-                  heroTag: 'cancel_zagron',
-                  onPressed: _cancelDrawingZagron,
-                  backgroundColor: Colors.red,
-                  mini: true,
-                  child: const Icon(Icons.close, size: 20),
-                ),
+                FloatingActionButton(heroTag: 'cancel_zagron', onPressed: _cancelDrawingZagron, backgroundColor: Colors.red, mini: true, child: const Icon(Icons.close, size: 20)),
               ],
             ),
           ],
         ),
       );
     } else {
-      // Загон установлен — компактная кнопка удаления
       return Positioned(
-        top: 70,
+        top: 10,
         left: 16,
         child: FloatingActionButton(
           heroTag: 'delete_zagron',
@@ -2083,14 +1874,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                 content: const Text('Границы загона будут удалены для всей группы.'),
                 actions: [
                   TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Отмена')),
-                  FilledButton(
-                    onPressed: () {
-                      Navigator.of(ctx).pop();
-                      _clearZagron();
-                      _toast('Загон удалён');
-                    },
-                    child: const Text('Удалить'),
-                  ),
+                  FilledButton(onPressed: () { Navigator.of(ctx).pop(); _clearZagron(); _toast('Загон удалён'); }, child: const Text('Удалить')),
                 ],
               ),
             );
@@ -2122,11 +1906,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         ),
         actions: [
           IconButton(icon: const Icon(Icons.people, color: Colors.white), tooltip: 'Список группы', onPressed: _showLegend),
-          IconButton(
-            icon: Icon(Icons.warning_rounded, color: _mySosActive ? Colors.red : Colors.white),
-            tooltip: _mySosActive ? 'Отменить SOS' : 'Подать сигнал SOS',
-            onPressed: _toggleMySos,
-          ),
+          IconButton(icon: Icon(Icons.warning_rounded, color: _mySosActive ? Colors.red : Colors.white), tooltip: _mySosActive ? 'Отменить SOS' : 'Подать сигнал SOS', onPressed: _toggleMySos),
           TextButton.icon(
             onPressed: _isSwitchingStyle ? null : _cycleStyle,
             icon: _isSwitchingStyle ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Icon(Icons.layers, color: Colors.white, size: 18),
@@ -2144,21 +1924,14 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                 _toggleDistanceRings(!AppSettings.showDistanceRings);
               } else if (value == 'weather') {
                 if (_myPos != null) {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => WeatherScreen(
-                        latitude: _myPos!.latitude,
-                        longitude: _myPos!.longitude,
-                      ),
-                    ),
-                  );
+                  Navigator.push(context, MaterialPageRoute(builder: (_) => WeatherScreen(latitude: _myPos!.latitude, longitude: _myPos!.longitude)));
                 } else {
                   _toast('Ожидание GPS-сигнала...');
                 }
               } else if (value == 'parking') {
                 _showParkingDialog();
-                
+              } else if (value == 'navigation') {
+                _showNavigationDialog();
               } else if (value == 'zagron') {
                 _showZagronDialog();
               } else if (value == 'battery_hint') {
@@ -2190,48 +1963,22 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                   trailing: Icon(AppSettings.showDistanceRings ? Icons.check_box : Icons.check_box_outline_blank, color: AppSettings.showDistanceRings ? Colors.lightBlueAccent : Colors.white54, size: 20),
                 ),
               ),
-              const PopupMenuItem<String>(
-                value: 'weather',
-                child: ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.wb_sunny),
-                  title: Text('Погода на день охоты'),
-                ),
-              ),
+              const PopupMenuItem<String>(value: 'weather', child: ListTile(contentPadding: EdgeInsets.zero, leading: Icon(Icons.wb_sunny), title: Text('Погода на день охоты'))),
               PopupMenuItem<String>(
                 value: 'parking',
-                child: ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.local_parking, color: _parkingLocation != null ? Colors.green : Colors.white70),
-                  title: Text(_parkingLocation != null ? 'Точка входа (установлена)' : 'Отметить точку входа'),
-                ),
-              ),             
-              } else if (value == 'navigation') {
-                _showNavigationDialog();
+                child: ListTile(contentPadding: EdgeInsets.zero, leading: Icon(Icons.local_parking, color: _parkingLocation != null ? Colors.green : Colors.white70), title: Text(_parkingLocation != null ? 'Точка входа (установлена)' : 'Отметить точку входа')),
+              ),
               PopupMenuItem<String>(
                 value: 'navigation',
-                child: ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.navigation, color: _navigationTarget != null ? Colors.green : Colors.white70),
-                  title: Text(_navigationTarget != null ? 'Навигация (активна)' : 'Навигация к точке'),
-                ),
+                child: ListTile(contentPadding: EdgeInsets.zero, leading: Icon(Icons.navigation, color: _navigationTarget != null ? Colors.green : Colors.white70), title: Text(_navigationTarget != null ? 'Навигация (активна)' : 'Навигация к точке')),
               ),
               PopupMenuItem<String>(
                 value: 'zagron',
-                child: ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.pentagon, color: _zagronPoints.isNotEmpty ? Colors.blue : Colors.white70),
-                  title: Text(_zagronPoints.isNotEmpty ? 'Границы загона (установлены)' : 'Нарисовать загон'),
-                ),
+                child: ListTile(contentPadding: EdgeInsets.zero, leading: Icon(Icons.pentagon, color: _zagronPoints.isNotEmpty ? Colors.blue : Colors.white70), title: Text(_zagronPoints.isNotEmpty ? 'Границы загона (установлены)' : 'Нарисовать загон')),
               ),
               PopupMenuItem<String>(
                 value: 'offline',
-                child: ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.cloud_off, color: _isOfflineMode ? Colors.orangeAccent : Colors.white70),
-                  title: const Text('Офлайн-режим (кэш)'),
-                  trailing: Icon(_isOfflineMode ? Icons.check_box : Icons.check_box_outline_blank, color: _isOfflineMode ? Colors.orangeAccent : Colors.white54, size: 20),
-                ),
+                child: ListTile(contentPadding: EdgeInsets.zero, leading: Icon(Icons.cloud_off, color: _isOfflineMode ? Colors.orangeAccent : Colors.white70), title: const Text('Офлайн-режим (кэш)'), trailing: Icon(_isOfflineMode ? Icons.check_box : Icons.check_box_outline_blank, color: _isOfflineMode ? Colors.orangeAccent : Colors.white54, size: 20)),
               ),
               const PopupMenuItem<String>(value: 'battery_hint', child: ListTile(contentPadding: EdgeInsets.zero, leading: Icon(Icons.battery_saver), title: Text('Энергосбережение Android'))),
               const PopupMenuItem<String>(value: 'settings', child: ListTile(contentPadding: EdgeInsets.zero, leading: Icon(Icons.settings), title: Text('Настройки'))),
@@ -2268,16 +2015,13 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
             ),
           Positioned(left: 16, bottom: 16, child: _buildTrackControl()),
           _buildZagronControl(),
-                    if (_navigationTarget != null && _myPos != null)
+          if (_navigationTarget != null && _myPos != null)
             Positioned(
               bottom: 100,
               left: 16,
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                decoration: BoxDecoration(
-                  color: Colors.green.shade900,
-                  borderRadius: BorderRadius.circular(16),
-                ),
+                decoration: BoxDecoration(color: Colors.green.shade900, borderRadius: BorderRadius.circular(16)),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -2316,23 +2060,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         context: context,
         builder: (ctx) => AlertDialog(
           title: const Text('Точка входа установлена'),
-          content: Text(
-            'Координаты: ${_parkingLocation!.latitude.toStringAsFixed(5)}, ${_parkingLocation!.longitude.toStringAsFixed(5)}\n\n'
-            'Удалить точку?',
-          ),
+          content: Text('Координаты: ${_parkingLocation!.latitude.toStringAsFixed(5)}, ${_parkingLocation!.longitude.toStringAsFixed(5)}\n\nУдалить точку?'),
           actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Отмена'),
-            ),
-            FilledButton(
-              onPressed: () {
-                Navigator.of(ctx).pop();
-                _clearParkingLocation();
-                _toast('Точка входа удалена');
-              },
-              child: const Text('Удалить'),
-            ),
+            TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Отмена')),
+            FilledButton(onPressed: () { Navigator.of(ctx).pop(); _clearParkingLocation(); _toast('Точка входа удалена'); }, child: const Text('Удалить')),
           ],
         ),
       );
@@ -2341,188 +2072,21 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         context: context,
         builder: (ctx) => AlertDialog(
           title: const Text('Отметить точку входа?'),
-          content: const Text(
-            'Текущее местоположение будет сохранено как точка входа/парковки.\n\n'
-            'Вы сможете увидеть её на карте и построить маршрут обратно.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Отмена'),
-            ),
-            FilledButton(
-              onPressed: () {
-                Navigator.of(ctx).pop();
-                if (_myPos != null) {
-                  _saveParkingLocation(_myPos!);
-                  _toast('Точка входа сохранена');
-                }
-              },
-              child: const Text('Отметить'),
-            ),
-          ],
-        ),
-      );
-    }
-  }
-  void _startNavigationTo(LatLng target) {
-    setState(() {
-      _navigationTarget = target;
-      _navigationLayerAdded = false;
-    });
-    _drawNavigationLayer();
-    _toast('Навигация: тапните по карте для новой цели');
-  }
-
-  void _cancelNavigation() {
-    setState(() {
-      _navigationTarget = null;
-      _navigationLayerAdded = false;
-    });
-    _removeNavigationLayer();
-    _toast('Навигация отменена');
-  }
-
-  Future<void> _drawNavigationLayer() async {
-    final ctrl = _mapCtrl;
-    if (ctrl == null || _navigationTarget == null || _myPos == null) return;
-
-    try {
-      final coordinates = [
-        [_myPos!.longitude, _myPos!.latitude],
-        [_navigationTarget!.longitude, _navigationTarget!.latitude],
-      ];
-
-      final geoJson = {
-        'type': 'Feature',
-        'geometry': {
-          'type': 'LineString',
-          'coordinates': coordinates,
-        },
-        'properties': {}
-      };
-
-      if (_navigationLayerAdded) {
-        await ctrl.setGeoJsonSource('navigation_source', geoJson);
-      } else {
-        try { await ctrl.removeLayer('navigation_line'); } catch (_) {}
-        try { await ctrl.removeLayer('navigation_target'); } catch (_) {}
-        try { await ctrl.removeSource('navigation_source'); } catch (_) {}
-        try { await ctrl.removeSource('navigation_target_source'); } catch (_) {}
-
-        await ctrl.addGeoJsonSource('navigation_source', geoJson);
-        await ctrl.addLineLayer(
-          'navigation_source',
-          'navigation_line',
-          LineLayerProperties(
-            lineColor: '#00E676',
-            lineWidth: 4.0,
-            lineOpacity: 0.8,
-            lineCap: 'round',
-            lineJoin: 'round',
-            lineDasharray: [2, 2],
-          ),
-        );
-
-        final targetGeoJson = {
-          'type': 'Feature',
-          'geometry': {
-            'type': 'Point',
-            'coordinates': [_navigationTarget!.longitude, _navigationTarget!.latitude],
-          },
-          'properties': {}
-        };
-        await ctrl.addGeoJsonSource('navigation_target_source', targetGeoJson);
-        await ctrl.addCircleLayer(
-          'navigation_target_source',
-          'navigation_target',
-          CircleLayerProperties(
-            circleColor: '#00E676',
-            circleRadius: 8.0,
-            circleStrokeColor: '#FFFFFF',
-            circleStrokeWidth: 2.0,
-          ),
-        );
-        _navigationLayerAdded = true;
-      }
-    } catch (e) {
-      debugPrint('Ошибка отрисовки навигации: $e');
-    }
-  }
-
-  Future<void> _removeNavigationLayer() async {
-    final ctrl = _mapCtrl;
-    if (ctrl == null) return;
-    try {
-      try { await ctrl.removeLayer('navigation_line'); } catch (_) {}
-      try { await ctrl.removeLayer('navigation_target'); } catch (_) {}
-      try { await ctrl.removeSource('navigation_source'); } catch (_) {}
-      try { await ctrl.removeSource('navigation_target_source'); } catch (_) {}
-      _navigationLayerAdded = false;
-    } catch (e) {
-      debugPrint('Ошибка удаления слоя навигации: $e');
-    }
-  }
-
-  void _showNavigationDialog() {
-    if (_navigationTarget != null) {
-      final distance = _myPos != null
-          ? geo.Geolocator.distanceBetween(
-              _myPos!.latitude, _myPos!.longitude,
-              _navigationTarget!.latitude, _navigationTarget!.longitude,
-            ).round()
-          : 0;
-      showDialog(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Навигация активна'),
-          content: Text(
-            'Цель: ${_navigationTarget!.latitude.toStringAsFixed(5)}, ${_navigationTarget!.longitude.toStringAsFixed(5)}\n'
-            'Расстояние: ${distance} м\n\n'
-            'Отменить навигацию?',
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Продолжить')),
-            FilledButton(
-              onPressed: () {
-                Navigator.of(ctx).pop();
-                _cancelNavigation();
-              },
-              child: const Text('Отменить'),
-            ),
-          ],
-        ),
-      );
-    } else {
-      showDialog(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Режим навигации'),
-          content: const Text(
-            'Тапните по карте, чтобы установить цель.\n'
-            'Линия будет перерисовываться при вашем движении.',
-          ),
+          content: const Text('Текущее местоположение будет сохранено как точка входа/парковки.\n\nВы сможете увидеть её на карте и построить маршрут обратно.'),
           actions: [
             TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Отмена')),
-            FilledButton(
-              onPressed: () {
-                Navigator.of(ctx).pop();
-                setState(() => _isNavigationMode = true);
-                _toast('Тапните по карте для установки цели');
-              },
-              child: const Text('Начать'),
-            ),
+            FilledButton(onPressed: () { Navigator.of(ctx).pop(); if (_myPos != null) { _saveParkingLocation(_myPos!); _toast('Точка входа сохранена'); } }, child: const Text('Отметить')),
           ],
         ),
       );
     }
   }
+
   void _showZagronDialog() {
     if (_isDrawingZagron) {
       _toast('Вы уже в режиме рисования');
       return;
     }
-    
     if (_zagronPoints.isNotEmpty) {
       showDialog(
         context: context,
@@ -2530,18 +2094,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           title: const Text('Загон уже установлен'),
           content: const Text('Удалить текущий загон и нарисовать новый? Изменения увидят все участники группы.'),
           actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Отмена'),
-            ),
-            FilledButton(
-              onPressed: () {
-                Navigator.of(ctx).pop();
-                _clearZagron();
-                _startDrawingZagron();
-              },
-              child: const Text('Перерисовать'),
-            ),
+            TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Отмена')),
+            FilledButton(onPressed: () { Navigator.of(ctx).pop(); _clearZagron(); _startDrawingZagron(); }, child: const Text('Перерисовать')),
           ],
         ),
       );
@@ -2550,24 +2104,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         context: context,
         builder: (ctx) => AlertDialog(
           title: const Text('Нарисовать загон?'),
-          content: const Text(
-            'Тапайте по карте, чтобы добавить точки полигона.\n'
-            'Минимум 3 точки.\n'
-            'При выходе за границы — предупреждение.\n'
-            'Загон будет виден всем участникам группы.',
-          ),
+          content: const Text('Тапайте по карте, чтобы добавить точки полигона.\nМинимум 3 точки.\nПри выходе за границы — предупреждение.\nЗагон будет виден всем участникам группы.'),
           actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Отмена'),
-            ),
-            FilledButton(
-              onPressed: () {
-                Navigator.of(ctx).pop();
-                _startDrawingZagron();
-              },
-              child: const Text('Начать рисование'),
-            ),
+            TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Отмена')),
+            FilledButton(onPressed: () { Navigator.of(ctx).pop(); _startDrawingZagron(); }, child: const Text('Начать рисование')),
           ],
         ),
       );
