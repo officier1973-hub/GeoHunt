@@ -1078,25 +1078,34 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     }
   }
 
-  void _checkZagronBorder(double lat, double lon) {
+    void _checkZagronBorder(double lat, double lon) {
     if (_zagronPoints.length < 3) return;
-    final polygon = [_zagronPoints.map((p) => [p.latitude, p.longitude]).toList()];
+    
+    // Замыкаем полигон: добавляем первую точку в конец
+    final ring = _zagronPoints.map((p) => [p.latitude, p.longitude]).toList();
+    ring.add(List<double>.from(ring.first)); // замыкание
+    final polygon = [ring];
+    
     bool currentlyInside = GeoUtils.isPointInPolygon(lat, lon, polygon);
+
     if (!_zagronStateInitialized) {
       _zagronStateInitialized = true;
       _isInsideZagron = currentlyInside;
       _zagronOutsideStreak = 0;
       return;
     }
+
     if (!currentlyInside) {
       _zagronOutsideStreak += 1;
     } else {
       _zagronOutsideStreak = 0;
     }
+
     if (_isInsideZagron && _zagronOutsideStreak >= 3) {
       _isInsideZagron = false;
       final now = DateTime.now();
-      if (_lastZagronAlertAt == null || now.difference(_lastZagronAlertAt!) >= _zagronAlertDebounce) {
+      if (_lastZagronAlertAt == null ||
+          now.difference(_lastZagronAlertAt!) >= _zagronAlertDebounce) {
         _lastZagronAlertAt = now;
         _triggerZagronAlert();
       }
