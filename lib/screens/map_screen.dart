@@ -114,6 +114,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
   // Точка входа/парковки
   LatLng? _parkingLocation;
+    bool _isNavigationMode = false;
   bool _parkingLayerAdded = false;
   // Навигация к точке
   LatLng? _navigationTarget;
@@ -458,14 +459,16 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     _toast('Рисование отменено');
   }
 
-  Future<void> _onMapTap(LatLng point) async {
-    if (!_isDrawingZagron) return;
-    
-    setState(() {
-      _zagronPoints.add(point);
-    });
-    
-    await _drawZagronPreview();
+    Future<void> _onMapTap(LatLng point) async {
+    if (_isDrawingZagron) {
+      setState(() {
+        _zagronPoints.add(point);
+      });
+      await _drawZagronPreview();
+    } else if (_isNavigationMode) {
+      _startNavigationTo(point);
+      setState(() => _isNavigationMode = false);
+    }
   }
 
   Future<void> _drawZagronPreview() async {
@@ -1692,6 +1695,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     });
     _checkHuntingGroundBorder(pos.latitude, pos.longitude);
     _checkZagronBorder(pos.latitude, pos.longitude);
+        if (_navigationTarget != null) {
+      await _drawNavigationLayer();
+    }
     await _syncMyLocationLayers(updateRings: AppSettings.showDistanceRings, updateTrack: trackUpdated);
     await _updateMyPositionInDb(newPos);
     if (_firstFix && _mapCtrl != null) {
@@ -2188,6 +2194,16 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                   contentPadding: EdgeInsets.zero,
                   leading: Icon(Icons.local_parking, color: _parkingLocation != null ? Colors.green : Colors.white70),
                   title: Text(_parkingLocation != null ? 'Точка входа (установлена)' : 'Отметить точку входа'),
+                ),
+              ),             
+              } else if (value == 'navigation') {
+                _showNavigationDialog();
+              PopupMenuItem<String>(
+                value: 'navigation',
+                child: ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(Icons.navigation, color: _navigationTarget != null ? Colors.green : Colors.white70),
+                  title: Text(_navigationTarget != null ? 'Навигация (активна)' : 'Навигация к точке'),
                 ),
               ),
               PopupMenuItem<String>(
