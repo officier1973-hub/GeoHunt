@@ -1078,7 +1078,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     }
   }
 
-    void _checkZagronBorder(double lat, double lon) {
+      void _checkZagronBorder(double lat, double lon) {
     if (_zagronPoints.length < 3) return;
     
     // Замыкаем полигон: добавляем первую точку в конец
