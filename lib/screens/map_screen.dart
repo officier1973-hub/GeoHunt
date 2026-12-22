@@ -115,7 +115,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   // Точка входа/парковки
   LatLng? _parkingLocation;
   bool _parkingLayerAdded = false;
-
+  // Навигация к точке
+  LatLng? _navigationTarget;
+  bool _navigationLayerAdded = false;
   // Загон (полигон) — теперь хранится в Supabase, привязан к группе
   List<LatLng> _zagronPoints = [];
   bool _isDrawingZagron = false;
@@ -2140,6 +2142,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
                 }
               } else if (value == 'parking') {
                 _showParkingDialog();
+                
               } else if (value == 'zagron') {
                 _showZagronDialog();
               } else if (value == 'battery_hint') {
@@ -2308,7 +2311,158 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       );
     }
   }
+  void _startNavigationTo(LatLng target) {
+    setState(() {
+      _navigationTarget = target;
+      _navigationLayerAdded = false;
+    });
+    _drawNavigationLayer();
+    _toast('Навигация: тапните по карте для новой цели');
+  }
 
+  void _cancelNavigation() {
+    setState(() {
+      _navigationTarget = null;
+      _navigationLayerAdded = false;
+    });
+    _removeNavigationLayer();
+    _toast('Навигация отменена');
+  }
+
+  Future<void> _drawNavigationLayer() async {
+    final ctrl = _mapCtrl;
+    if (ctrl == null || _navigationTarget == null || _myPos == null) return;
+
+    try {
+      final coordinates = [
+        [_myPos!.longitude, _myPos!.latitude],
+        [_navigationTarget!.longitude, _navigationTarget!.latitude],
+      ];
+
+      final geoJson = {
+        'type': 'Feature',
+        'geometry': {
+          'type': 'LineString',
+          'coordinates': coordinates,
+        },
+        'properties': {}
+      };
+
+      if (_navigationLayerAdded) {
+        await ctrl.setGeoJsonSource('navigation_source', geoJson);
+      } else {
+        try { await ctrl.removeLayer('navigation_line'); } catch (_) {}
+        try { await ctrl.removeLayer('navigation_target'); } catch (_) {}
+        try { await ctrl.removeSource('navigation_source'); } catch (_) {}
+        try { await ctrl.removeSource('navigation_target_source'); } catch (_) {}
+
+        await ctrl.addGeoJsonSource('navigation_source', geoJson);
+        await ctrl.addLineLayer(
+          'navigation_source',
+          'navigation_line',
+          LineLayerProperties(
+            lineColor: '#00E676',
+            lineWidth: 4.0,
+            lineOpacity: 0.8,
+            lineCap: 'round',
+            lineJoin: 'round',
+            lineDasharray: [2, 2],
+          ),
+        );
+
+        final targetGeoJson = {
+          'type': 'Feature',
+          'geometry': {
+            'type': 'Point',
+            'coordinates': [_navigationTarget!.longitude, _navigationTarget!.latitude],
+          },
+          'properties': {}
+        };
+        await ctrl.addGeoJsonSource('navigation_target_source', targetGeoJson);
+        await ctrl.addCircleLayer(
+          'navigation_target_source',
+          'navigation_target',
+          CircleLayerProperties(
+            circleColor: '#00E676',
+            circleRadius: 8.0,
+            circleStrokeColor: '#FFFFFF',
+            circleStrokeWidth: 2.0,
+          ),
+        );
+        _navigationLayerAdded = true;
+      }
+    } catch (e) {
+      debugPrint('Ошибка отрисовки навигации: $e');
+    }
+  }
+
+  Future<void> _removeNavigationLayer() async {
+    final ctrl = _mapCtrl;
+    if (ctrl == null) return;
+    try {
+      try { await ctrl.removeLayer('navigation_line'); } catch (_) {}
+      try { await ctrl.removeLayer('navigation_target'); } catch (_) {}
+      try { await ctrl.removeSource('navigation_source'); } catch (_) {}
+      try { await ctrl.removeSource('navigation_target_source'); } catch (_) {}
+      _navigationLayerAdded = false;
+    } catch (e) {
+      debugPrint('Ошибка удаления слоя навигации: $e');
+    }
+  }
+
+  void _showNavigationDialog() {
+    if (_navigationTarget != null) {
+      final distance = _myPos != null
+          ? geo.Geolocator.distanceBetween(
+              _myPos!.latitude, _myPos!.longitude,
+              _navigationTarget!.latitude, _navigationTarget!.longitude,
+            ).round()
+          : 0;
+      showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Навигация активна'),
+          content: Text(
+            'Цель: ${_navigationTarget!.latitude.toStringAsFixed(5)}, ${_navigationTarget!.longitude.toStringAsFixed(5)}\n'
+            'Расстояние: ${distance} м\n\n'
+            'Отменить навигацию?',
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Продолжить')),
+            FilledButton(
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                _cancelNavigation();
+              },
+              child: const Text('Отменить'),
+            ),
+          ],
+        ),
+      );
+    } else {
+      showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Режим навигации'),
+          content: const Text(
+            'Тапните по карте, чтобы установить цель.\n'
+            'Линия будет перерисовываться при вашем движении.',
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Отмена')),
+            FilledButton(
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                setState(() => _isNavigationMode = true);
+                _toast('Тапните по карте для установки цели');
+              },
+              child: const Text('Начать'),
+            ),
+          ],
+        ),
+      );
+    }
+  }
   void _showZagronDialog() {
     if (_isDrawingZagron) {
       _toast('Вы уже в режиме рисования');
