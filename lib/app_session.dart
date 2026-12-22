@@ -41,6 +41,14 @@ class AppSession {
     userId = prefs.getString(_kUserId);
   }
 
+  static Future<void> saveGroupInfo(String groupId, String groupCode) async {
+    AppSession.groupId = groupId;
+    AppSession.groupCode = groupCode;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kGroupId, groupId);
+    await prefs.setString(_kGroupCode, groupCode);
+  }
+
   static Future<void> save({
     required String groupId,
     required String groupCode,
