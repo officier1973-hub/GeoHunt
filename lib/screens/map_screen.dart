@@ -864,6 +864,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       try { await ctrl.removeSource('zagron_source'); } catch (_) {}
       try { await ctrl.removeSource('zagron_preview_source'); } catch (_) {}
       try { await ctrl.removeSource('zagron_points_source'); } catch (_) {}
+            try { await ctrl.removeLayer('navigation_line'); } catch (_) {}
+      try { await ctrl.removeLayer('navigation_target'); } catch (_) {}
+      try { await ctrl.removeSource('navigation_source'); } catch (_) {}
+      try { await ctrl.removeSource('navigation_target_source'); } catch (_) {}
+      _navigationLayerAdded = false;
       _huntingLayerAdded = false;
       _parkingLayerAdded = false;
       _zagronLayerAdded = false;
@@ -1599,6 +1604,10 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _logout() async {
+        _navigationTarget = null;
+    _navigationLayerAdded = false;
+    _isNavigationMode = false;
+    _removeNavigationLayer();
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -1738,6 +1747,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   Future<void> _onStyleLoaded() async {
     final ctrl = _mapCtrl;
     if (ctrl == null) return;
+    _navigationLayerAdded = false;
     _userLayerReady = false;
     _ringsLayersReady = false;
     _trackLayersReady = false;
@@ -2258,6 +2268,34 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
             ),
           Positioned(left: 16, bottom: 16, child: _buildTrackControl()),
           _buildZagronControl(),
+                    if (_navigationTarget != null && _myPos != null)
+            Positioned(
+              bottom: 100,
+              left: 16,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: Colors.green.shade900,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.navigation, color: Colors.white, size: 16),
+                    const SizedBox(width: 6),
+                    Text(
+                      '${geo.Geolocator.distanceBetween(_myPos!.latitude, _myPos!.longitude, _navigationTarget!.latitude, _navigationTarget!.longitude).round()} м',
+                      style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(width: 8),
+                    InkWell(
+                      onTap: _cancelNavigation,
+                      child: const Icon(Icons.close, color: Colors.white, size: 16),
+                    ),
+                  ],
+                ),
+              ),
+            ),
         ],
       ),
       floatingActionButton: Column(
