@@ -4,7 +4,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
-import 'package:audioplayers/audioplayers.dart';
+import 'package:audioplayers/audioplayers.dalib/screens/map_screen.dartrt';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show rootBundle, MethodChannel;
@@ -129,7 +129,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   bool _zagronStateInitialized = false;
   int _zagronOutsideStreak = 0;
   DateTime? _lastZagronAlertAt;
-  static const Duration _zagronAlertDebounce = Duration(seconds: 60);
+    static const Duration _zagronAlertDebounce = Duration(seconds: 20);
 
   static const String _satelliteTileUrl =
       'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
@@ -249,6 +249,9 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     ));
     _sirenPlayer.setReleaseMode(ReleaseMode.loop);
     _sirenPlayer.setAudioContext(AudioContext(
+      android: AudioContextAndroid(isSpeakerphoneOn: true, stayAwake: true, contentType: AndroidContentType.sonification, usageType: AndroidUsageType.alarm, audioFocus: AndroidAudioFocus.gainTransient),
+    ));
+        _zagronAlertPlayer.setAudioContext(AudioContext(
       android: AudioContextAndroid(isSpeakerphoneOn: true, stayAwake: true, contentType: AndroidContentType.sonification, usageType: AndroidUsageType.alarm, audioFocus: AndroidAudioFocus.gainTransient),
     ));
     AppSettings.load().then((_) async {
@@ -1080,18 +1083,19 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
 
       void _checkZagronBorder(double lat, double lon) {
     if (_zagronPoints.length < 3) return;
-    
+
     // Замыкаем полигон: добавляем первую точку в конец
     final ring = _zagronPoints.map((p) => [p.latitude, p.longitude]).toList();
-    ring.add(List<double>.from(ring.first)); // замыкание
+    ring.add(List<double>.from(ring.first));
     final polygon = [ring];
-    
+
     bool currentlyInside = GeoUtils.isPointInPolygon(lat, lon, polygon);
 
     if (!_zagronStateInitialized) {
       _zagronStateInitialized = true;
       _isInsideZagron = currentlyInside;
       _zagronOutsideStreak = 0;
+      if (mounted) setState(() {});
       return;
     }
 
@@ -1101,16 +1105,19 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       _zagronOutsideStreak = 0;
     }
 
-    if (_isInsideZagron && _zagronOutsideStreak >= 3) {
+    // Выход: 2 последовательные точки снаружи (быстрее срабатывает при тесте)
+    if (_isInsideZagron && _zagronOutsideStreak >= 2) {
       _isInsideZagron = false;
+      if (mounted) setState(() {});
       final now = DateTime.now();
       if (_lastZagronAlertAt == null ||
           now.difference(_lastZagronAlertAt!) >= _zagronAlertDebounce) {
         _lastZagronAlertAt = now;
         _triggerZagronAlert();
       }
-    } else if (currentlyInside) {
+    } else if (currentlyInside && !_isInsideZagron) {
       _isInsideZagron = true;
+      if (mounted) setState(() {});
     }
   }
 
@@ -2024,6 +2031,34 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
             ),
           Positioned(left: 16, bottom: 16, child: _buildTrackControl()),
           _buildZagronControl(),
+                    if (_zagronPoints.isNotEmpty && _myPos != null)
+            Positioned(
+              bottom: 16,
+              right: 16,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: _isInsideZagron ? Colors.green.shade900 : Colors.red.shade900,
+                  borderRadius: BorderRadius.circular(16),
+                  boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 6, offset: Offset(0, 2))],
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      _isInsideZagron ? Icons.check_circle : Icons.warning_rounded,
+                      color: Colors.white,
+                      size: 16,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      _isInsideZagron ? 'В загоне' : 'Вне загона',
+                      style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           if (_navigationTarget != null && _myPos != null)
             Positioned(
               bottom: 100,
