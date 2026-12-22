@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../app_session.dart';
 import 'name_input_screen.dart';
@@ -13,14 +15,16 @@ class CreateGroupScreen extends StatefulWidget {
 class _CreateGroupScreenState extends State<CreateGroupScreen> {
   final _nameCtrl = TextEditingController();
   final _nameFocus = FocusNode();
-  String _generatedCode = '';
   bool _isCreating = false;
 
   @override
   void initState() {
     super.initState();
-    _generatedCode = _generateCode();
+    _nameCtrl.text = _generateCode();
+    // Курсор сразу в конец поля
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      _nameCtrl.selection =
+          TextSelection.collapsed(offset: _nameCtrl.text.length);
       _nameFocus.requestFocus();
     });
   }
@@ -34,10 +38,40 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
 
   String _generateCode() {
     const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-    final random = DateTime.now().millisecondsSinceEpoch;
+    final rnd = mathRandom();
     return String.fromCharCodes(
-      List.generate(4, (i) => chars.codeUnitAt((random + i * 7) % chars.length)),
+      List.generate(4, (i) => chars.codeUnitAt(rnd.nextInt(chars.length))),
     );
+  }
+
+  // Простой генератор без импорта dart:math (используем DateTime как сид)
+  _Random mathRandom() => _Random(DateTime.now().microsecondsSinceEpoch);
+
+  Future<void> _copyToClipboard() async {
+    final name = _nameCtrl.text.trim();
+    if (name.isEmpty) return;
+    await Clipboard.setData(ClipboardData(text: name));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Название скопировано в буфер обмена')),
+    );
+  }
+
+  Future<void> _shareGroup() async {
+    final name = _nameCtrl.text.trim();
+    if (name.isEmpty) return;
+    final text =
+        'Присоединяйся к группе «$name» в приложении «Коллективная охота»!\nНазвание группы: $name';
+    try {
+      await Share.share(text);
+    } catch (e) {
+      await Clipboard.setData(ClipboardData(text: text));
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+            content: Text('Не удалось открыть меню. Текст скопирован — вставьте его в мессенджер.')),
+      );
+    }
   }
 
   Future<void> _createGroup() async {
@@ -55,25 +89,32 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
       final response = await Supabase.instance.client
           .from('groups')
           .insert({
-            'code': _generatedCode,
-            'name': name,
+            'code': name,
           })
           .select()
           .single();
 
       final groupId = response['id'] as String;
-      await AppSession.saveGroupInfo(groupId, _generatedCode);
+      await AppSession.saveGroupInfo(groupId, name);
 
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(
-          builder: (_) => NameInputScreen(groupId: groupId, groupCode: _generatedCode),
+          builder: (_) => NameInputScreen(groupId: groupId, groupCode: name),
         ),
+      );
+    } on PostgrestException catch (e) {
+      if (!mounted) return;
+      final msg = e.code == '23505'
+          ? 'Такое название уже занято. Измените его.'
+          : 'Ошибка создания группы: ${e.message}';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(msg), backgroundColor: Colors.red),
       );
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Ошибка создания группы: $e')),
+        SnackBar(content: Text('Ошибка создания группы: $e'), backgroundColor: Colors.red),
       );
     } finally {
       if (mounted) setState(() => _isCreating = false);
@@ -94,43 +135,40 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
               style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 8),
-            TextField(
-              controller: _nameCtrl,
-              focusNode: _nameFocus,
-              maxLength: 30,
-              autofocus: true,
-              decoration: const InputDecoration(
-                hintText: 'Например: Охота 15 декабря',
-                border: OutlineInputBorder(),
-              ),
-            ),
-            const SizedBox(height: 24),
-            const Text(
-              'Код группы (автоматически)',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 8),
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: Colors.grey[800],
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Text(
-                _generatedCode,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontSize: 32,
-                  fontWeight: FontWeight.bold,
-                  letterSpacing: 8,
-                  color: Colors.white,
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _nameCtrl,
+                    focusNode: _nameFocus,
+                    maxLength: 20,
+                    textCapitalization: TextCapitalization.words,
+                    decoration: const InputDecoration(
+                      hintText: 'Название или код',
+                      border: OutlineInputBorder(),
+                      counterText: '',
+                    ),
+                    inputFormatters: [
+                      LengthLimitingTextInputFormatter(20),
+                    ],
+                  ),
                 ),
-              ),
+                const SizedBox(width: 4),
+                IconButton(
+                  icon: const Icon(Icons.copy, color: Colors.blue),
+                  tooltip: 'Скопировать',
+                  onPressed: _copyToClipboard,
+                ),
+                IconButton(
+                  icon: const Icon(Icons.share, color: Colors.green),
+                  tooltip: 'Поделиться',
+                  onPressed: _shareGroup,
+                ),
+              ],
             ),
             const SizedBox(height: 8),
             Text(
-              'Передайте этот код напарникам для подключения',
-              textAlign: TextAlign.center,
+              'Передайте это название напарникам для подключения. Можно оставить сгенерированный код или ввести своё название.',
               style: TextStyle(fontSize: 12, color: Colors.grey[600]),
             ),
             const Spacer(),
@@ -151,5 +189,21 @@ class _CreateGroupScreenState extends State<CreateGroupScreen> {
         ),
       ),
     );
+  }
+}
+
+// Минимальный генератор случайных чисел (mulberry32), чтобы не тянуть dart:math
+class _Random {
+  int _state;
+  _Random(this._state);
+  int nextInt(int max) {
+    _state = (_state + 0x6D2B79F5) & 0xFFFFFFFF;
+    var t = _state;
+    t = (t ^ (t >> 15)) * (t | 1);
+    t &= 0xFFFFFFFF;
+    t = (t ^ (t + (t >> 7))) * (t | 61);
+    t &= 0xFFFFFFFF;
+    t = t ^ (t >> 14);
+    return t % max;
   }
 }
