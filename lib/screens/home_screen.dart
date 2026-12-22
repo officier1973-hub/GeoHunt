@@ -9,9 +9,8 @@ class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key});
 
   Future<void> _shareGroup(BuildContext context) async {
-    final groupName = AppSession.groupName ?? 'Моя группа';
     final groupCode = AppSession.groupCode ?? '';
-    final text = 'Присоединяйся к группе "$groupName" в приложении Коллективная охота!\nКод: $groupCode';
+    final text = 'Присоединяйся к группе в приложении "Коллективная охота"!\nКод: $groupCode';
 
     final action = await showModalBottomSheet<String>(
       context: context,
@@ -28,7 +27,7 @@ class HomeScreen extends StatelessWidget {
             ),
             ListTile(
               leading: const Icon(Icons.copy, color: Colors.blue),
-              title: const Text('Скопировать код и название'),
+              title: const Text('Скопировать код'),
               onTap: () => Navigator.of(ctx).pop('copy'),
             ),
             ListTile(
@@ -43,15 +42,13 @@ class HomeScreen extends StatelessWidget {
     );
 
     if (action == 'copy') {
-      await Clipboard.setData(ClipboardData(text: '$groupName\nКод: $groupCode'));
+      await Clipboard.setData(ClipboardData(text: 'Код группы: $groupCode'));
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Скопировано в буфер обмена')),
+          const SnackBar(content: Text('Код скопирован в буфер обмена')),
         );
       }
     } else if (action == 'share') {
-      // Используем SharePlus через системный intent
-      // Для простоты — копируем и предлагаем пользователю вставить
       await Clipboard.setData(ClipboardData(text: text));
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -90,11 +87,6 @@ class HomeScreen extends StatelessWidget {
                 Text(
                   'Группа: ${AppSession.groupCode ?? ""}',
                   style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  AppSession.groupName ?? '',
-                  style: TextStyle(fontSize: 16, color: Colors.grey[400]),
                 ),
                 const SizedBox(height: 32),
                 FilledButton.icon(
