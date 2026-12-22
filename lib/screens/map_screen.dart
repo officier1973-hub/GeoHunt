@@ -129,7 +129,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   bool _zagronStateInitialized = false;
   int _zagronOutsideStreak = 0;
   DateTime? _lastZagronAlertAt;
-    static const Duration _zagronAlertDebounce = Duration(seconds: 20);
+  static const Duration _zagronAlertDebounce = Duration(seconds: 20);
 
   static const String _satelliteTileUrl =
       'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
@@ -251,7 +251,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     _sirenPlayer.setAudioContext(AudioContext(
       android: AudioContextAndroid(isSpeakerphoneOn: true, stayAwake: true, contentType: AndroidContentType.sonification, usageType: AndroidUsageType.alarm, audioFocus: AndroidAudioFocus.gainTransient),
     ));
-        _zagronAlertPlayer.setAudioContext(AudioContext(
+    _zagronAlertPlayer.setAudioContext(AudioContext(
       android: AudioContextAndroid(isSpeakerphoneOn: true, stayAwake: true, contentType: AndroidContentType.sonification, usageType: AndroidUsageType.alarm, audioFocus: AndroidAudioFocus.gainTransient),
     ));
     AppSettings.load().then((_) async {
@@ -1081,12 +1081,11 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     }
   }
 
-      void _checkZagronBorder(double lat, double lon) {
+  void _checkZagronBorder(double lat, double lon) {
     if (_zagronPoints.length < 3) return;
 
-    // Замыкаем полигон: добавляем первую точку в конец
+    // НЕ добавляем замыкание — алгоритм Ray-casting уже считает кольцо замкнутым
     final ring = _zagronPoints.map((p) => [p.latitude, p.longitude]).toList();
-    ring.add(List<double>.from(ring.first));
     final polygon = [ring];
 
     bool currentlyInside = GeoUtils.isPointInPolygon(lat, lon, polygon);
@@ -1096,6 +1095,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       _isInsideZagron = currentlyInside;
       _zagronOutsideStreak = 0;
       if (mounted) setState(() {});
+      debugPrint('Загон: инициализация, внутри=$currentlyInside');
       return;
     }
 
@@ -1105,7 +1105,8 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       _zagronOutsideStreak = 0;
     }
 
-    // Выход: 2 последовательные точки снаружи (быстрее срабатывает при тесте)
+    debugPrint('Загон: внутри=$currentlyInside, streak=$_zagronOutsideStreak');
+
     if (_isInsideZagron && _zagronOutsideStreak >= 2) {
       _isInsideZagron = false;
       if (mounted) setState(() {});
@@ -1124,10 +1125,17 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
   void _triggerZagronAlert() {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('⚠️ ВЫХОД ЗА ГРАНИЦЫ ЗАГОНА! Вернитесь в безопасную зону.'), backgroundColor: Colors.red, duration: Duration(seconds: 8)),
+      const SnackBar(
+        content: Text('⚠️ ВЫХОД ЗА ГРАНИЦЫ ЗАГОНА! Вернитесь в безопасную зону.'),
+        backgroundColor: Colors.red,
+        duration: Duration(seconds: 8),
+      ),
     );
-    _zagronAlertPlayer.play(AssetSource('sounds/sos_siren.mp3'));
-    Future.delayed(const Duration(seconds: 5), () { _zagronAlertPlayer.stop(); });
+    // Используем _borderAlertPlayer, который уже инициализирован
+    _borderAlertPlayer.play(AssetSource('sounds/sos_siren.mp3'));
+    Future.delayed(const Duration(seconds: 5), () {
+      _borderAlertPlayer.stop();
+    });
   }
 
   Future<void> _persistBorderState() async {
@@ -2031,7 +2039,7 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
             ),
           Positioned(left: 16, bottom: 16, child: _buildTrackControl()),
           _buildZagronControl(),
-                    if (_zagronPoints.isNotEmpty && _myPos != null)
+          if (_zagronPoints.isNotEmpty && _myPos != null)
             Positioned(
               bottom: 16,
               right: 16,
