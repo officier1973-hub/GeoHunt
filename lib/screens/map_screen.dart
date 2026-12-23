@@ -15,6 +15,7 @@ import 'package:geolocator/geolocator.dart' as geo;
 import 'package:maplibre_gl/maplibre_gl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:share_plus/share_plus.dart';
 import '../app_session.dart';
 import '../app_settings.dart';
 import '../track_exporter.dart';
@@ -258,7 +259,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           _zagronOutsideStreak = 0;
         });
         await _drawZagronLayer();
-        // Принудительно проверяем текущую позицию после загрузки загона
         if (_myPos != null) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             _checkZagronBorder(_myPos!.latitude, _myPos!.longitude);
@@ -594,27 +594,60 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
     const myColor = Color(0xFF2E7D32);
     final now = DateTime.now().toUtc();
     showModalBottomSheet<void>(context: context, showDragHandle: true, isScrollControlled: true, builder: (ctx) {
-      return SafeArea(child: ConstrainedBox(constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.7), child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [Padding(padding: const EdgeInsets.fromLTRB(20, 0, 20, 12), child: Row(children: [const Icon(Icons.people, size: 20), const SizedBox(width: 8), Text('Группа ${AppSession.groupCode ?? ""}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)), const Spacer(), Text('${_otherHunters.length + 1} чел.', style: const TextStyle(color: Colors.white60))])), const Divider(height: 1), Flexible(child: ListView(shrinkWrap: true, children: [ListTile(leading: const CircleAvatar(radius: 12, backgroundColor: myColor, child: Icon(Icons.my_location, size: 14, color: Colors.white)), title: Text('${AppSession.hunterName ?? ""} (вы)', style: const TextStyle(fontWeight: FontWeight.bold)), subtitle: const Text('ваша позиция')), ..._otherHunters.map((h) { final color = _safeParseHexColor(h['color']?.toString()); final dt = _parseUpdatedAt(h['updated_at']); final age = dt != null ? now.difference(dt) : null; return ListTile(leading: CircleAvatar(radius: 12, backgroundColor: color), title: Text((h['name'] ?? '').toString()), subtitle: Text(age != null ? _formatAge(age) : 'нет данных'), trailing: h['sos'] == true ? const Icon(Icons.warning_rounded, color: Colors.red) : null); }), if (_otherHunters.isEmpty) const Padding(padding: EdgeInsets.all(32), child: Text('В группе пока только вы.\nПередайте код другим охотникам.', textAlign: TextAlign.center, style: TextStyle(color: Colors.white60)))]))])));
+      return SafeArea(child: ConstrainedBox(constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.7), child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Padding(padding: const EdgeInsets.fromLTRB(20, 0, 20, 12), child: Row(children: [const Icon(Icons.people, size: 20), const SizedBox(width: 8), Text('Группа ${AppSession.groupCode ?? ""}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)), const Spacer(), Text('${_otherHunters.length + 1} чел.', style: const TextStyle(color: Colors.white60))])),
+        const Divider(height: 1),
+        Flexible(child: ListView(shrinkWrap: true, children: [
+          ListTile(leading: const CircleAvatar(radius: 12, backgroundColor: myColor, child: Icon(Icons.my_location, size: 14, color: Colors.white)), title: Text('${AppSession.hunterName ?? ""} (вы)', style: const TextStyle(fontWeight: FontWeight.bold)), subtitle: const Text('ваша позиция')),
+          ..._otherHunters.map((h) {
+            final color = _safeParseHexColor(h['color']?.toString());
+            final dt = _parseUpdatedAt(h['updated_at']);
+            final age = dt != null ? now.difference(dt) : null;
+            return ListTile(leading: CircleAvatar(radius: 12, backgroundColor: color), title: Text((h['name'] ?? '').toString()), subtitle: Text(age != null ? _formatAge(age) : 'нет данных'), trailing: h['sos'] == true ? const Icon(Icons.warning_rounded, color: Colors.red) : null);
+          }),
+          if (_otherHunters.isEmpty) const Padding(padding: EdgeInsets.all(32), child: Text('В группе пока только вы.\nПередайте код другим охотникам.', textAlign: TextAlign.center, style: TextStyle(color: Colors.white60))),
+        ])),
+        const Divider(height: 1),
+        Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () async {
+                    final groupCode = AppSession.groupCode ?? '';
+                    await Clipboard.setData(ClipboardData(text: 'Присоединяйся к группе в приложении «Коллективная охота»!\nНазвание группы: $groupCode'));
+                    if (mounted) {
+                      Navigator.of(ctx).pop();
+                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Текст скопирован. Вставьте его в мессенджер.'), duration: Duration(seconds: 3)));
+                    }
+                  },
+                  icon: const Icon(Icons.copy, size: 18),
+                  label: const Text('Копировать'),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: () async {
+                    final groupCode = AppSession.groupCode ?? '';
+                    final text = 'Присоединяйся к группе в приложении «Коллективная охота»!\nНазвание группы: $groupCode';
+                    try {
+                      await Share.share(text);
+                    } catch (e) {
+                      await Clipboard.setData(ClipboardData(text: text));
+                      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Не удалось открыть меню. Текст скопирован.')));
+                    }
+                  },
+                  icon: const Icon(Icons.share, size: 18),
+                  label: const Text('Поделиться'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ])));
     });
-  }
-
-  Future<void> _shareGroup() async {
-    final groupCode = AppSession.groupCode ?? '';
-    final text = 'Присоединяйся к группе в приложении «Коллективная охота»!\nНазвание группы: $groupCode';
-    final action = await showModalBottomSheet<String>(context: context, builder: (ctx) => SafeArea(child: Column(mainAxisSize: MainAxisSize.min, children: [const Padding(padding: EdgeInsets.all(16), child: Text('Поделиться группой', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold))), ListTile(leading: const Icon(Icons.copy, color: Colors.blue), title: const Text('Скопировать название'), onTap: () => Navigator.of(ctx).pop('copy')), ListTile(leading: const Icon(Icons.share, color: Colors.green), title: const Text('Поделиться через мессенджер'), onTap: () => Navigator.of(ctx).pop('share')), const SizedBox(height: 8)])));
-    if (action == 'copy') {
-      await Clipboard.setData(ClipboardData(text: 'Название группы: $groupCode'));
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Название скопировано в буфер обмена')));
-    } else if (action == 'share') {
-      await Clipboard.setData(ClipboardData(text: text));
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Текст скопирован. Вставьте его в мессенджер.'), duration: Duration(seconds: 3)));
-    }
-  }
-
-  Future<void> _testSound() async {
-    _borderAlertPlayer.play(AssetSource('sounds/sos_siren.mp3'));
-    if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Тест звука...'), duration: Duration(seconds: 2)));
-    Future.delayed(const Duration(seconds: 3), () { _borderAlertPlayer.stop(); });
   }
 
   Future<void> _toggleOfflineMode(bool value) async {
@@ -847,11 +880,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
       _isInsideZagron = currentlyInside;
       _zagronOutsideStreak = 0;
       if (mounted) setState(() {});
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Загон: старт. Внутри=$currentlyInside, точек=${_zagronPoints.length}'), duration: const Duration(seconds: 3)),
-        );
-      }
       return;
     }
     if (!currentlyInside) { _zagronOutsideStreak += 1; } else { _zagronOutsideStreak = 0; }
@@ -1356,7 +1384,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
         actions: [
           IconButton(icon: const Icon(Icons.people, color: Colors.white), tooltip: 'Список группы', onPressed: _showLegend),
           IconButton(icon: Icon(Icons.warning_rounded, color: _mySosActive ? Colors.red : Colors.white), tooltip: _mySosActive ? 'Отменить SOS' : 'Подать сигнал SOS', onPressed: _toggleMySos),
-          IconButton(icon: const Icon(Icons.share, color: Colors.white), tooltip: 'Поделиться группой', onPressed: _shareGroup),
           TextButton.icon(onPressed: _isSwitchingStyle ? null : _cycleStyle, icon: _isSwitchingStyle ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Icon(Icons.layers, color: Colors.white, size: 18), label: Text(_isSwitchingStyle ? '...' : _styleNames[_currentStyleIndex], style: const TextStyle(color: Colors.white, fontSize: 13))),
           PopupMenuButton<String>(
             icon: const Icon(Icons.more_vert, color: Colors.white),
@@ -1369,7 +1396,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
               else if (value == 'parking') { _showParkingDialog(); }
               else if (value == 'navigation') { _showNavigationDialog(); }
               else if (value == 'zagron') { _showZagronDialog(); }
-              else if (value == 'test_sound') { _testSound(); }
               else if (value == 'battery_hint') { _showBatteryHint(); }
               else if (value == 'settings') { Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen())).then((_) async { await AppSettings.load(); if (mounted) setState(() {}); _startLocation(); _startCompass(); await _syncMyLocationLayers(updateRings: true); FlutterBackgroundService().invoke('updateSettings'); }); }
               else if (value == 'offline') { _toggleOfflineMode(!_isOfflineMode); }
@@ -1384,7 +1410,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
               PopupMenuItem<String>(value: 'navigation', child: ListTile(contentPadding: EdgeInsets.zero, leading: Icon(Icons.navigation, color: _navigationTarget != null ? Colors.green : Colors.white70), title: Text(_navigationTarget != null ? 'Навигация (активна)' : 'Навигация к точке'))),
               PopupMenuItem<String>(value: 'zagron', child: ListTile(contentPadding: EdgeInsets.zero, leading: Icon(Icons.pentagon, color: _zagronPoints.isNotEmpty ? Colors.blue : Colors.white70), title: Text(_zagronPoints.isNotEmpty ? 'Границы загона (установлены)' : 'Нарисовать загон'))),
               PopupMenuItem<String>(value: 'offline', child: ListTile(contentPadding: EdgeInsets.zero, leading: Icon(Icons.cloud_off, color: _isOfflineMode ? Colors.orangeAccent : Colors.white70), title: const Text('Офлайн-режим (кэш)'), trailing: Icon(_isOfflineMode ? Icons.check_box : Icons.check_box_outline_blank, color: _isOfflineMode ? Colors.orangeAccent : Colors.white54, size: 20))),
-              const PopupMenuItem<String>(value: 'test_sound', child: ListTile(contentPadding: EdgeInsets.zero, leading: Icon(Icons.volume_up), title: Text('Тест звука сирены'))),
               const PopupMenuItem<String>(value: 'battery_hint', child: ListTile(contentPadding: EdgeInsets.zero, leading: Icon(Icons.battery_saver), title: Text('Энергосбережение Android'))),
               const PopupMenuItem<String>(value: 'settings', child: ListTile(contentPadding: EdgeInsets.zero, leading: Icon(Icons.settings), title: Text('Настройки'))),
               const PopupMenuDivider(),
@@ -1400,19 +1425,6 @@ class _MapScreenState extends State<MapScreen> with WidgetsBindingObserver {
           if (_isOfflineMode) Positioned(top: 16, left: 16, child: Container(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6), decoration: BoxDecoration(color: Colors.orange.shade900.withOpacity(0.9), borderRadius: BorderRadius.circular(16)), child: const Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.cloud_off, size: 16, color: Colors.white), SizedBox(width: 6), Text('Офлайн-кэш', style: TextStyle(fontSize: 12, color: Colors.white, fontWeight: FontWeight.bold))]))),
           Positioned(left: 16, bottom: 16, child: _buildTrackControl()),
           _buildZagronControl(),
-          if (_zagronPoints.isNotEmpty && _myPos != null)
-            Positioned(
-              top: 75, right: 16,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                decoration: BoxDecoration(color: _isInsideZagron ? Colors.green.shade900 : Colors.red.shade900, borderRadius: BorderRadius.circular(16), boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 6, offset: Offset(0, 2))]),
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  Icon(_isInsideZagron ? Icons.check_circle : Icons.warning_rounded, color: Colors.white, size: 16),
-                  const SizedBox(width: 6),
-                  Text(_isInsideZagron ? 'В загоне' : 'Вне загона', style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold)),
-                ]),
-              ),
-            ),
           if (_navigationTarget != null && _myPos != null)
             Positioned(
               bottom: 90, left: 0, right: 0,
